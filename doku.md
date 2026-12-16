@@ -1,0 +1,210 @@
+# Ring-Off-Migration auf Echo Show 8 — Doku (ongoing)
+
+Letzte Aktualisierung: **16.12.2026**
+Arbeitsdatei für laufende Befunde, Entscheidungen und Ergebnisse der Migration
+(PC → jailbreakter Echo Show 8, Router-Festplatte als NAS).
+Ergänzt `NOTIZEN.md` (Setup-Notizen + Migrationsszenario) und `aufgaben.md` (Checklisten).
+
+---
+
+## 1. Ziel & Betriebsmodell
+
+- **Ausgangslage:** Ring-Kamera „Vorderseite" (Stick Up Cam 3rd Gen, Device-ID `649a63298e6e`)
+  läuft lokal ohne Ring-Cloud auf dem PC: ring-mqtt (MQTT) + go2rtc + Recorder + Webapp + HA,
+  6 Container, `unless-stopped`, 11 vorderseite-Entities + `camera.localhost` verifiziert.
+- **Ziel:** Stack (ring-off + HA) auf den **Echo Show 8 (2. Gen, „athena")** verlagern,
+  Clips auf die **Router-Festplatte** (NAS-Mount), Webapp/HA-Anbindung bleibt.
+- **Betriebsmodell C — TECHO5-Umstieg:** 64-bit Mainline Alpine nativ statt Container-Overhead,
+  repos: `HuskerMinion/techo5` (Haupt) + `techo5-athena` (Front-Page-Repo).
+- **Kamera bleibt gepairt:** `data/ring-state.json` + `data/` mitnehmen (kein Re-Login).
+
+## 2. Befunde (Stand 16.12.2026)
+
+### 2.1 Show-Inspektion via adb
+
+- **Zugang:** USB `G091GG102314048E` bzw. WLAN `192.168.178.33:5555`; `adb root` → uid=0,
+  SELinux permissive, Userdebug-Build. **Kein `su`-Binär** (root reicht via adbd).
+- **OS:** LineageOS 18.1 (`lineage_athena-userdebug 11`), Kernel `4.4.146-kiosksatellite-athena-2026.12.3`,
+  `skip_initramfs`, Kiosk-Satellite (`me.jxl.kiosk_satellite`) läuft als Launcher.
+- **RAM:** ~1,33 GB avail + Zram 400 MB; `/data` 3,2 GB frei; FUSE ✓; **keine Usernamespaces**
+  → rootless podman faktisch tot (Grund für Betriebsmodell C).
+- **Unlock-Indizien:** `ro.boot.flash.locked=1` ABER `androidboot.unlocked_kernel=true` +
+  `rpmb_state=2`; TWRP liegt nachweislich in `recovery` → vermutlich **kein saiyaku nötig**.
+- **Panel:** `/proc/cmdline` → `jd936x_id=0x31` = JD9365 KD/HSD glass → JD9365-Unit =
+  **speaker-config 1 / Tabelle B** (#753, Fire OS 7080).
+
+### 2.2 Partitionslayout (by-name, Lineage-Stand)
+
+| Partition | by-name | Größe | Sektor |
+|---|---|---|---|
+| boot | p20 | 32768 (16 MB) | p20 |
+| system | p21 | 6356992 (~3 GB) | p21 |
+| userdata | p23 | 7343711 (~3,5 GB) | p23 |
+| recovery | mmcblk1p7 | 81920 (40 MB) | p7 |
+| lk / lk2 | p18 | 2048 | p18 |
+| tee1 / tee2 | — | 10240 | — |
+| cache | — | 524288 | — |
+| misc | — | 1024 | — |
+
+Achtung: unter Lineage `mmcblk1`, **unter TECHO5 `mmcblk0`** (Installer kennt beide Pfade).
+
+### 2.3 Multi-Arch-Check (2026-12-16)
+
+Alle 6 Images haben arm64 ✅ (Tabelle in `NOTIZEN.md` §6).
+Wichtig: HA **nur über `ghcr.io/home-assistant/home-assistant:stable`** (Docker-Hub-Referenz
+verweigerte anonymous pull).
+
+### 2.4 TWRP-Verifikation offline (rec.img-Analyse) ✅
+
+Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysiert:
+
+- **Header:** ANDROID! gültig, page_size 2048, kernel_size 10025626, ramdisk_size 9045156.
+- **Layout:** gzip-Kernel @0x800..0x907f19 · 4× FDT v17 @0x907f19/0x92a04b/0x94c1db/0x96e15d
+  (Ende 0x97029a) · **LZMA-alone-Ramdisk @0x990800..0x1230ca4** (9045156 B = exakt
+  `ramdisk_size`) · Tail-Strings ab 0x97029a.
+- **Dekodierung:** `lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)` → `rec_ramdisk.bin`
+  = 45.907.712 B, newc-cpio-Magie `070701` → `cpio -i -H newc -D <dir> < rec_ramdisk.bin`
+  → `/tmp/opencode/rec_rd` (2169 Dateien, Exit 0). (Die `subprocess.run`-Variante in
+  `rec_rd_check.py` scheiterte stumm — capture_output/timeout-Pfad; direkt via Shell ok.)
+- **TWRP-Beweis:** `/sbin/recovery` (935704 B), `sbin/twrp`, `libminuitwrp.so` (UI),
+  `libtwrpmtp-ffs.so`, `libbootloader_message_twrp.so`, `twres/` (85 Einträge),
+  `etc/recovery.fstab` (by-name/boot/recovery/misc/system/vendor/userdata/cache + USB-OTG +
+  external_sd), `etc/twrp.flags` (`/system_image`, `/vendor_image`, `/nvcfg`, `/persist`,
+  `/lk`, `/lk2`, `/tee1`, `/tee2`), `init.recovery.mt8183.rc` (MT8183 = Echo Show 8 2. Gen ✓),
+  `init`, `sbin/adbd`, `sbin/ueventd`, `sepolicy`, `ramdisk-files.sha256sum`.
+- **Version im Binary:** `3.7.0_9-0` — **identisch mit der in saiyaku-athena-v1.1.1
+  gepackten TWRP** → saiyaku-Unlock vermutlich nur Fallback, TWRP liegt bereits auf der Unit.
+- **Offener Endbeweis:** `adb reboot recovery` + Vol-Up-Taste halten → UI prüfen,
+  `adb devices` listet Gerät als `recovery` (misc ist clean, kein Pending-Bootcommand).
+
+### 2.5 TECHO5-Installer-Recherche
+
+- Repos geklont: `/tmp/opencode/techo5` (Haupt) + techo5-athena (Front-Page);
+  Doku `docs/install-athena.md`, Unlock-Doku `/tmp/opencode/unlocking.md` (athena ab Z. 216).
+- **Flash-Regeln:** nur `boot` (p20) + `system` (p21); **`tee1`, `lk`, Preloader nie schreiben**
+  (Brick). Boot-Logo macht nur der Installer (`--amazon-logo` skipped es).
+- **Installer-Tuning (Step 4):** `KNOWN_AMP_TABLES`, `MAX_TRAILING=8`,
+  `SPEAKER_CONFIG_TABLE={0:'A',1:'B'}`, `--show-amp-tables <boot.img>`, `--stock-boot`.
+  Unbekannte Hashes → `KNOWN_AMP_TABLES` ergänzen + Issue.
+- **Installer-Start:** `python3 tools/install-athena.py --name ring-off --wifi <SSID>/<PW>
+  --ssh-key <key.pub>` (optional `--let-home-assistant-add`, ESPHome-Device, Port 6053);
+  vorher `--dry-run`.
+- **Unlock-Fallback:** `saiyaku-athena-v1.1.1.zip` (R0rt1z2, XDA-Thread-Anhang #4766687);
+  Unlock-OS = **Linux (Ubuntu live)** (unter Windows verschwindet COM-Port, ModemManager stoppen).
+- **Fire-OS-Version (Issue #753):** vor Unlock-Test nicht updaten — Unit hängt auf
+  `7.5.4.9 (PS7549/2498)` im stage2-Timeout-Loop; `7.5.6.9 (PS7569/4942)` funktioniert mit
+  Fallback-Profil `PS75741.7080N`. Liste: https://ftvdb.com/echo/firmware/com.amazon.athena.android.os/
+- **Backup-Pflicht:** Unlock-Tool/Installer sichert alle Partitionen nach
+  `backups/<serial>/partitions/` → Rückweg zu Fire-OS + Speaker-Tuning-Quelle (`p20-boot.img`).
+- **Rescue:** USB-Serial-Console = Root-Shell, RNDIS `172.16.42.1`.
+
+### 2.6 Phase-2-Backup ✅ (2026-12-16, vor dem Flash)
+
+- **Layout:** `backups/G091GG102314048E/partitions/` — Methode:
+  `adb -s G091GG102314048E exec-out "dd if=/dev/block/mmcblk1pXX bs=1M" > Datei`
+  (Blockgeräte via `by-name`: boot p20, system p21, userdata p23, recovery p7, misc p6,
+  lk p18, lk2 p19).
+
+| Datei | Größe | SHA256 (Anfang) |
+|---|---|---|
+| `recovery.img` | 40 MB | `aaecd9f0…` |
+| `misc.img` | 512 KB | (Nullen — kein Pending-Bootcommand) |
+| `lk.img` | 1 MB | — |
+| `lk2.img` | 1 MB | — |
+| `p20-boot.img` | 16 MB | `e4615940…` |
+| `p21-system.img` | 3,25 GB | `999cb0df…` |
+| `p23-userdata.img` | 3.759.980.032 B | `bec1e3c8…` (Dump) |
+
+- **Verifikation:** `SHA256SUMS.txt` (7 Einträge) angelegt; On-device gegenprobe via
+  `adb shell sha256sum /dev/block/mmcblk1pXX` — recovery, p20-boot, p21-system:
+  **Hashes identisch lokal vs. On-device** ✓.
+- **p23-Hash-Divergenz (Befund, kein Problem):** On-device-Live-Hash `096b9ae1…` ≠ lokaler
+  Dump `bec1e3c8…` — userdata ist gemountet/aktiv, der On-device-Hash lief später (zeitversetzt)
+  →Dump ist Point-in-time-Snapshot; `SHA256SUMS.txt` enthält den lokalen Dump-Hash.
+  Keine Korruption indiziert. Dump-Größe exakt = `blockdev --getsize64` (3759980032 B) ✓.
+- **App-Daten:** 4 jxl-Apps als tar.gz → `backups/G091GG102314048E/appdata/` (+ eigene
+  `SHA256SUMS.txt`): `me.jxl.kiosk_satellite` (10866 B, einziger mit Inhalt),
+  `me.jxl.echo.service` (223 B), 2 Overlays (~175 B).
+  **Workaround:** `adb exec-out "tar czf - …"` liefert 0 Bytes (toybox 0.8.3 tar + Pipe)
+  → on-device nach `/data/local/tmp/` tarren, dann `adb pull`.
+- **Hinweis Restore:** `p20-boot.img` ist der **LineageOS-Boot** (aktuell installiert), nicht
+  zwingend das Fire-OS-Original → Speaker-Tuning-Quelle ggf. Fire-OS-Boot via `--stock-boot`
+  (Phase 3).
+
+## 3. Migration — Plan
+
+### Schritt-für-Schritt (Detail: `NOTIZEN.md` §5 + Checkliste: `aufgaben.md`)
+
+1. **TWRP-Boot-Test** (Phase 1): `adb reboot recovery` + Vol-Up → UI verifizieren.
+2. **Backup** (Phase 2): `p20-boot.img` + `p21-system.img` + `data/` sichern (Restore-Pfad Fire-OS).
+3. **Speaker-Tuning** (Phase 3): Tabelle aus Lineage-Boot extrahierbar (#535) oder
+   `--stock-boot` mit Fire-OS-Boot; JD9365 → speaker-config 1 / Tabelle B.
+4. **TECHO5-Flash** (Phase 4): `--dry-run` → echtes Flash, nur boot+system.
+5. **Stack** (Phase 5): NAS-Mount (NFS/SMB) → Recorder-Volume `data/videos/` umhängen;
+   ring-off-Files zurückspielen; `ring-mqtt-init.sh` vor `exec /init`; `ha_url`/`ha_token` anpassen.
+6. **HA** (Phase 6): `.storage/`-Inhalt zurückspielen, ESPHome-Device (Port 6053),
+   LLT-Token, Stereo-Live-Schalter.
+7. **Endverifikation** (Phase 7): NOTIZEN.md §5 Schritte 9–12 (Patch-Diff, Motion-Clip → NAS,
+   HA-Entities + Snapshot, Autostart nach Reboot).
+
+### RAM-/Ressourcen-Budget
+
+| Prozess | ~RAM |
+|---|---|
+| ring-mqtt (Node) | 300–400 MB (+20–30 MB/Stream) |
+| go2rtc (remuxt, kein Transcode) | minimal |
+| HA Core | ~1–1,3 GB |
+
+→ knapp bis voll unter TECHO5/Alpine: Hebel `pm disable me.jxl.kiosk_satellite`
+(~1,0–1,1 GB frei), Zram 400 MB, ggf. Recorder/Webapp via HA-Automation ersetzen.
+
+## 4. Wichtige Pfade & Artefakte
+
+| Artefakt | Pfad |
+|---|---|
+| ring-off-Projekt | `/var/home/bazzite/Schreibtisch/Arbeit/Project x/Ring Kamera/ring-off/` |
+| Ring-Token | `.../ring-off/data/ring-state.json` |
+| camera.js-Patch | `.../ring-off/config/camera.js` (+ `.orig`, `ring-mqtt-init.sh`) |
+| Notizen/Plan/Doku | `NOTIZEN.md`, `PLAN.md`, `CHANGELOG.md`, `doku.md`, `aufgaben.md` |
+| TWRP-Ramdisk (entpackt) | `/tmp/opencode/rec_rd/` (2169 Dateien) |
+| Ramdisk-Binär | `/tmp/opencode/rec_ramdisk.bin` (45,9 MB newc-cpio) |
+| rec.img-Dump | `/tmp/opencode/rec.img` (40 MB) |
+| Extrakt-/Sonden-Skripte | `/tmp/opencode/rec_ramdisk_extract.py`, `rec_probe.py`, `rec_probe2.py` |
+| TECHO5-Repo | `/tmp/opencode/techo5/` (+ `docs/install-athena.md`) |
+| Unlock-Doku | `/tmp/opencode/unlocking.md` (athena-Sektion ab Z. 216) |
+| LLT-Token (PC) | `/var/home/bazzite/homeassistant/llt_token.txt` |
+| HA-Service | `/home/bazzite/.config/systemd/user/container-homeassistant.service` |
+| Fire-OS-Restore | `backups/<serial>/partitions/p20-boot.img` + `p21-system.img` |
+| Partition-Backups | `backups/G091GG102314048E/partitions/` (+ `SHA256SUMS.txt`) |
+| App-Daten-Backups | `backups/G091GG102314048E/appdata/` (4 jxl-Tarballs) |
+
+### adb / Shell-Hinweise
+
+- adb: `/home/bazzite/.local/bin/adb`; `-s G091GG102314048E` (USB) oder `-s 192.168.178.33:5555` (WLAN)
+- Blockgeräte: Lineage `mmcblk1` (boot p20, system p21, userdata p23, recovery p7, lk p18) · TECHO5 `mmcblk0`
+- `misc = Nullen` → kein Pending-Bootcommand; `adb reboot recovery` schreibt es
+- ring-mqtt-Container: `/app/ring-mqtt/` nur im Container; Neustart via `podman exec ring-mqtt pkill node`
+- Patch-Check: `podman exec ring-mqtt diff -q /config/camera.js /app/ring-mqtt/devices/camera.js`
+- HA-REST: `curl -H "Authorization: Bearer $(cat .../llt_token.txt)" http://localhost:8123/api/…`
+- HA-Netz (PC): ring-mqtt 10.89.0.3, go2rtc 10.89.0.4, HA host-Netz, rootlessport
+
+## 5. Chronik
+
+| Datum | Ereignis |
+|---|---|
+| 15.12.2026 | PC-Setup fertig: Cloud-Cleanup, Webapp-HA, Ghost-Cleanup, snapshot-Entity + camera.js-Patch, 6 Container autostart, HA via systemd, Motion-Test (7 Clips), 11 Entities + `camera.localhost` verifiziert |
+| 16.12.2026 | `data/`-Backup → `backup/config-2026-12-16.json`; Show-Inspektion (Lineage 18.1, adb root, Layout); Multi-Arch-Check; NOTIZEN.md-Migrationssektion (1–6, 12 Schritte); TECHO5-Recherche + rec.img-Analyse; **TWRP offline verifiziert** (`3.7.0_9-0`); `aufgaben.md` + `doku.md` angelegt |
+| 16.12.2026 | **Phase-2-Backup ✅** (§2.6): 7 Partition-Dumps + `SHA256SUMS.txt`, On-device-Verifikation recovery/p20/p21 identisch, p23-Hash-Divergenz als Point-in-time-Effekt aufgeklärt; 4 jxl-App-Tarballs (tar-Workaround via `/data/local/tmp`); `doku.md` §2.6 + `aufgaben.md` Phase 2 |
+| — | **Nächster Schritt:** TWRP-Boot-Test (`adb reboot recovery` + Vol-Up) → Speaker-Tuning prüfen (#535 vs. `--stock-boot`) → `install-athena.py --dry-run` → Flash |
+
+## 6. Offene Risiken / Fragen
+
+- **Unlock-Path:** `unlocked_kernel=true` + `rpmb_state=2` + TWRP vorhanden → vermutlich kein
+  saiyaku nötig; Installer-Flow auf bestehendem TWRP verifizieren (sonst saiyaku-Fallback).
+- **Fire-OS-Version:** vor Unlock-Test nicht updaten (stage2-Timeout-Loop 7.5.4.9);
+  nach TECHO5-Flash ohnehin irrelevant.
+- **Speaker-Tabelle:** Lineage-Boot-Image extrahierbar (#535) oder Fire-OS-Boot via `--stock-boot`.
+- **Panel:** JD9365 (`jd936x_id=0x31`) getestet — falls TECHO5 anderes Panel anspricht,
+  Speaker-/Panel-Tabelle ggf. erneut prüfen.
+- **URL-Basis:** auf dem Show lösen Host-Netze auf (kein rootlessport) — ggf. `127.0.0.1`/`localhost`
+  belassen oder Show-IP; bei `ha_url` zwingend Show-IP statt `host.docker.internal`.
