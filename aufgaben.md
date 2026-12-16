@@ -25,15 +25,14 @@ Referenzen: `NOTIZEN.md` (besonders §1–6 + Migrationsschritte 1–12), `doku.
 - [x] TWRP offline verifiziert: `sbin/recovery` (935 KB), `libminuitwrp`, `twres/` (85 Einträge),
       `etc/recovery.fstab` + `etc/twrp.flags`, `init.recovery.mt8183.rc` (MT8183 ✓), **Version `3.7.0_9-0`**
       → identisch mit saiyaku-athena-v1.1.1 → **TWRP liegt bereits auf der Unit**
-- [ ] **Endgültiger Beweis:** `adb reboot recovery` + Vol-Up-Taste halten → TWRP-UI bootet,
-      `adb devices` listet Gerät als `recovery` (misc ist clean, kein Pending-Bootcommand)
-- [ ] TWRP-Verifikation abgeschlossen markieren (nur wenn UI visuell bestätigt)
-- [ ] **Fallback** (nur falls Recovery nicht bootet / Unit als locked erscheint):
-      `saiyaku-athena-v1.1.1.zip` laden (XDA-Thread #4766687, websearch nach Direktlink,
-      webfetch → 403), `pip install -r requirements.txt`, Start via `meta-step.sh`
-- [ ] **Fire-OS-Version vor Unlock nicht updaten!** (Issue #753) — Unit hängt auf
-      `7.5.4.9 (PS7549/2498)` im stage2-Timeout-Loop; `7.5.6.9 (PS7569/4942)` funktioniert
-      mit Fallback-Profil `PS75741.7080N` → Liste: ftvdb.com/echo/firmware/com.amazon.athena.android.os/
+- [x] **Endgültiger Beweis:** `adb reboot recovery` → TWRP-UI gebootet (Framebuffer-Dump
+      `/dev/graphics/fb0` = Hauptmenü, **Version 3.7.0_9-0**, Sprache `de`, 800×1280),
+      `adb devices` listet Gerät als `recovery`, `adb shell getprop ro.twrp.version` = `3.7.0_9-0`
+- [x] TWRP-Verifikation abgeschlossen (UI visuell per Framebuffer bestätigt, by-name vollständig)
+- [x] **Fallback** (nicht nötig): TWRP bootet direkt, Unit bootet Recovery, kein saiyaku nötig
+- [ ] **Fire-OS-Version vor Unlock nicht updaten!** (nur noch Hinweis, falls doch Fire OS gebootet
+      wird — aktuell TWRP aktiv, kein Update) — Unit hing auf `7.5.4.9`, `7.5.6.9` mit Profil
+      `PS75741.7080N` (Quelle: ftvdb.com/echo/firmware/com.amazon.athena.android.os/)
 
 ## Phase 2 — Backup (Pflicht vor dem Flash) ✅ (erledigt)
 
@@ -52,26 +51,30 @@ Referenzen: `NOTIZEN.md` (besonders §1–6 + Migrationsschritte 1–12), `doku.
 
 ## Phase 3 — Speaker-Tuning
 
-- [ ] Prüfen, ob Installer-Tabelle aus **Lineage-Boot-Image** extrahierbar ist (#535-Pfad)
-      → dann kein Fire-OS-Boot-Image nötig
-- [ ] Falls nicht: `p20-boot.img` von Fire-OS (aus Phase 2) via `--show-amp-tables <boot.img>`
-      bzw. `--stock-boot` ins TECHO5-Repo
-- [ ] JD9365-Unit (Panel `jd936x_id=0x31` = JD9365 KD/HSD glass, **getestet**) →
-      **speaker-config 1 / Tabelle B** (#753, Fire OS 7080)
-- [ ] Unbekannten Hash ggf. in `KNOWN_AMP_TABLES` ergänzen + Issue im techo5-Repo
+- [x] Prüfen, ob Installer-Tabelle aus **Lineage-Boot-Image** extrahierbar ist (#535-Pfad)
+      → **JA, kein Fire-OS-Boot nötig:** `--show-amp-tables p20-boot.img` findet Tabelle
+      1163 Einträge/2322 B, roher sha256 `40bed67e…`; mit den 2 Trailing-Einträgen abgeschnitten
+      = bekannter Hash `5f3f4ddb…` (**Fire OS 7080, Tabelle B**) → Installer nimmt sie direkt
+- [x] Falls nicht: `--stock-boot` entfällt (Lineage-Boot reicht, Firmware = 7080)
+- [x] JD9365-Unit (Panel `jd936x_id=0x31` = JD9365 KD/HSD glass, **getestet**) →
+      **speaker-config 1 / Tabelle B** (#753, Fire OS 7080); Device-Tree bestätigt
+      (`amzn,athena-pvt`: `speaker-config [1]`)
+- [x] Unbekannter Hash: Nein — Hash ist in `KNOWN_AMP_TABLES`, kein Zusatz/Issue nötig
 
 ## Phase 4 — TECHO5-Flash (Betriebsmodell C)
 
-- [ ] `saiyaku-athena-v1.1.1.zip` laden — **oder** Verzicht, wenn Phase 1 final bestätigt ist
-      (Installer kann auf bestehendes TWRP laufen; saiyaku nur als Fallback nötig)
-- [ ] Unlock-OS-Wahl: **Linux (Ubuntu live)** empfohlen; unter Windows verschwindet COM-Port;
-      ModemManager stoppen
-- [ ] techo5-Repo frisch klonen → `/tmp/opencode/techo5`
-- [ ] `python3 tools/install-athena.py --dry-run` — alles muss grün durchlaufen
-- [ ] Installer-Prüfpunkte bestätigen: TWRP sieht `boot` p20 / `system` p21 / `userdata` p23 /
-      `tee1_real` p3 / `lk_real` p18
-- [ ] Echtes Flash: `python3 tools/install-athena.py --name ring-off --wifi <SSID>/<PW>
-      --ssh-key ~/.ssh/id_*.pub` (+ optional `--let-home-assistant-add` für ESPHome-Device, Port 6053)
+- [x] `saiyaku-athena-v1.1.1.zip` laden — **entfällt:** TWRP `3.7.0_9-0` ist bereits auf der Unit
+- [x] Unlock-OS-Wahl: entfällt (kein Unlock-Schritt nötig, Unit ist im TWRP-Recovery)
+- [x] techo5-Repo frisch klonen → `/tmp/opencode/techo5` (Stand `56153a2`, Remote HuskerMinion/techo5)
+- [x] `python3 tools/install-athena.py --dry-run --name ring-off --serial G091GG102314048E`
+      → **grün:** athena in TWRP, boot p20 / system p21 (3104 MiB), Screen JD9365 KD/HSD
+      (`jd936x_id=0x31`, getestet), Release **v1.6.78** signiert + Hash geprüft
+      (system 284 MiB, boot 12,9 MB), Speaker-Tuning Tabelle B in Boot-Slot, Boot-Logo TECHO5
+- [x] Installer-Prüfpunkte bestätigt: `by-name` hat boot p20 / system p21 / userdata p23 /
+      tee1_real / lk_real / lk / lk2_real (Dry-Run bestand die Partitionsprüfung)
+- [ ] Echtes Flash: `python3 tools/install-athena.py --name ring-off --wifi <SSID> --ssh-key <key.pub>`
+      (Passphrase per Prompt oder `--wifi-passphrase-file`) — **braucht SSID + WLAN-Passphrase
+      + SSH-Key vom Nutzer; Gerät ist bereit in TWRP**
 - [ ] **Nur `boot` (p20) + `system` (p21) flashen** — `tee1`, `lk`, Preloader **nie schreiben** (Brick!)
 - [ ] Boot-Logo macht nur der Installer (`--amazon-logo` skipped es)
 - [ ] Rescue-Plan bereitlegen: USB-Serial-Console = Root-Shell, RNDIS 172.16.42.1

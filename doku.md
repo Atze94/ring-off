@@ -1,6 +1,6 @@
 # Ring-Off-Migration auf Echo Show 8 — Doku (ongoing)
 
-Letzte Aktualisierung: **16.12.2026**
+Letzte Aktualisierung: **17.12.2026**
 Arbeitsdatei für laufende Befunde, Entscheidungen und Ergebnisse der Migration
 (PC → jailbreakter Echo Show 8, Router-Festplatte als NAS).
 Ergänzt `NOTIZEN.md` (Setup-Notizen + Migrationsszenario) und `aufgaben.md` (Checklisten).
@@ -74,8 +74,10 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
   `init`, `sbin/adbd`, `sbin/ueventd`, `sepolicy`, `ramdisk-files.sha256sum`.
 - **Version im Binary:** `3.7.0_9-0` — **identisch mit der in saiyaku-athena-v1.1.1
   gepackten TWRP** → saiyaku-Unlock vermutlich nur Fallback, TWRP liegt bereits auf der Unit.
-- **Offener Endbeweis:** `adb reboot recovery` + Vol-Up-Taste halten → UI prüfen,
-  `adb devices` listet Gerät als `recovery` (misc ist clean, kein Pending-Bootcommand).
+- **UI-Beweis (16./17.12.):** Gerät via `adb reboot recovery` gestartet, `adb devices` → `recovery`;
+  `getprop ro.twrp.version` = `3.7.0_9-0`; `/dev/graphics/fb0`-Dump (800×1280, 32 bpp, Seite 0)
+  zeigt das TWRP-Hauptmenü (Neustart/Erweitert/Einstellungen/Einbinden/Wiederherstellen/Sichern/
+  Löschen/Installieren, Sprache `de`) → **TWRP-UI visuell bestätigt**.
 
 ### 2.5 TECHO5-Installer-Recherche
 
@@ -130,6 +132,22 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
 - **Hinweis Restore:** `p20-boot.img` ist der **LineageOS-Boot** (aktuell installiert), nicht
   zwingend das Fire-OS-Original → Speaker-Tuning-Quelle ggf. Fire-OS-Boot via `--stock-boot`
   (Phase 3).
+
+### 2.7 Phase 3 (Speaker-Tuning) + Dry-Run ✅ (17.12.2026)
+
+- **Amp-Tabelle aus Lineage-Boot (`p20-boot.img`, sha256 `e4615940…`):**
+  `python3 tools/install-athena.py --show-amp-tables` findet in der Device-Tree-Sektion
+  `amzn,athena-pvt` → `speaker-config [1]`; Tabelle @0xdf6b78: 1163 Einträge, 2 Delays,
+  2322 B, roher sha256 `40bed67ef3599969391e8c928e5103dd9f9cff31f61e6dcfae480e4de1692706`.
+  Der Installer probiert bis `MAX_TRAILING=8` Abschneidungen: mit 2 weggelassenen
+  Trailing-Einträgen (`00=00 00=7f`) = **`5f3f4ddb…` = Fire OS 7080, Tabelle B** (bekannt).
+  → **kein Fire-OS-Boot nötig, kein `KNOWN_AMP_TABLES`-Zusatz** (#535-Pfad bestätigt).
+- **Panel:** `jd936x_id=0x31` → JD9365 KD/HSD glass (`jd936x_wxga_dsi_vdo_athena_st_kd_hsd`,
+  getestet), Speaker-Config 1/Tabelle B passt.
+- **Dry-Run (Release v1.6.78, Repo-Stand `56153a2`):** grün —
+  athena in TWRP, boot `/dev/block/mmcblk1p20`, system `p21` (3104 MiB), userdata gemountet;
+  Manifest signiert, system 284 MiB / boot 12,9 MB Hash-geprüft; Tuning in Boot-Slot
+  (sha256 Boot 538a412b…); Boot-Logo = TECHO5. Es wurde **nichts** auf die Unit geschrieben.
 
 ## 3. Migration — Plan
 
@@ -195,7 +213,8 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
 | 15.12.2026 | PC-Setup fertig: Cloud-Cleanup, Webapp-HA, Ghost-Cleanup, snapshot-Entity + camera.js-Patch, 6 Container autostart, HA via systemd, Motion-Test (7 Clips), 11 Entities + `camera.localhost` verifiziert |
 | 16.12.2026 | `data/`-Backup → `backup/config-2026-12-16.json`; Show-Inspektion (Lineage 18.1, adb root, Layout); Multi-Arch-Check; NOTIZEN.md-Migrationssektion (1–6, 12 Schritte); TECHO5-Recherche + rec.img-Analyse; **TWRP offline verifiziert** (`3.7.0_9-0`); `aufgaben.md` + `doku.md` angelegt |
 | 16.12.2026 | **Phase-2-Backup ✅** (§2.6): 7 Partition-Dumps + `SHA256SUMS.txt`, On-device-Verifikation recovery/p20/p21 identisch, p23-Hash-Divergenz als Point-in-time-Effekt aufgeklärt; 4 jxl-App-Tarballs (tar-Workaround via `/data/local/tmp`); `doku.md` §2.6 + `aufgaben.md` Phase 2 |
-| — | **Nächster Schritt:** TWRP-Boot-Test (`adb reboot recovery` + Vol-Up) → Speaker-Tuning prüfen (#535 vs. `--stock-boot`) → `install-athena.py --dry-run` → Flash |
+| 17.12.2026 | **TWRP-UI bestätigt** (fb0-Dump, `3.7.0_9-0`, Hauptmenü DE); **Phase 3 ✅**: Amp-Tabelle aus Lineage-Boot = Fire OS 7080 Tabelle B (2 Trailing-Einträge), `speaker-config [1]`, JD9365 KD/HSD getestet; **Dry-Run v1.6.78 grün** (nichts geschrieben); Gerät wartet in TWRP |
+| → | **Nächster Schritt:** SSID/WLAN-Passphrase + SSH-Key besorgen → echtes Flash (`install-athena.py --name ring-off --wifi … --ssh-key …`) |
 
 ## 6. Offene Risiken / Fragen
 
