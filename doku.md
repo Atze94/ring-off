@@ -149,6 +149,28 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
   Manifest signiert, system 284 MiB / boot 12,9 MB Hash-geprüft; Tuning in Boot-Slot
   (sha256 Boot 538a412b…); Boot-Logo = TECHO5. Es wurde **nichts** auf die Unit geschrieben.
 
+### 2.8 Phase 4 — TECHO5-Flash ✅ (17.12.2026, Release v1.6.78)
+
+- **Aufruf:** `python3 tools/install-athena.py --name ring-off --serial G091GG102314048E
+  --wifi "Home Base" --wifi-passphrase-file <tmp> --ssh-key ~/.ssh/id_ed25519_techo5.pub
+  --backups <ring-off>/backups --no-watch --force` (Exit 0; ca. 12 min inkl. Backup).
+- **Installer-Backup** in `backups/G091GG102314048E/partitions/` (≈3615 MiB gelesen:
+  system 3104 MiB, vendor 286 MiB, boot, lk/lk2, misc, recovery …; `mmcblk1boot0` =
+  `/dev/null` in TWRP → nicht lesbar, nie geschrieben), `SHA256SUMS` neu, `vendor` dabei.
+  Alte Dateien (p20/p21/p23) bleiben erhalten; p23-userdata wird vom Installer nicht angefasst.
+- **Schreiben:** `system` p21 (284 MiB Image) + grow_store → 3,0 GiB sauber; `boot` p20
+  (12,9 MB, Tuning-Slot Tabelle B); je zurückgelesen + SHA256 ✓. Settings nach
+  `/store/userdata/techo5/misc/techo5/` (Name `ring-off`, `psk`, SSH-Key, `state.json`);
+  HA-Key = `backups/G091GG102314048E/home-assistant.key`. Boot-Logo in `lk` p18 (nur Logo-Slot).
+- **Kein `--let-home-assistant-add`:** Standardweg gewählt → SSH sofort an, HA-Key liegt
+  lokal; HA kann später als ESPHome-Gerät (Port 6053) mit dem Key hinzugefügt werden.
+- **Erster Boot:** Alpine 3.24.2, Kernel `6.18.56-techo5-athena` aarch64; WLAN `Home Base`,
+  IP `192.168.178.33`; SSH `root@192.168.178.33` mit `~/.ssh/id_ed25519_techo5` (Dropbear);
+  `slotctl status`: active a, booted a, slot a good, slot b empty; `/store` ro, `/store/userdata`;
+  `echod` läuft (ESPHome-API 6053), USB-Serial `/dev/ttyACM0` + usb0 `172.16.42.1`.
+- **Rückweg Fire OS:** in `docs/install-athena.md` / Installer-Ausgabe (TWRP: p21-system.img,
+  p20-boot.img zurück; TWRP bleibt in recovery).
+
 ## 3. Migration — Plan
 
 ### Schritt-für-Schritt (Detail: `NOTIZEN.md` §5 + Checkliste: `aufgaben.md`)
@@ -214,7 +236,8 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
 | 16.12.2026 | `data/`-Backup → `backup/config-2026-12-16.json`; Show-Inspektion (Lineage 18.1, adb root, Layout); Multi-Arch-Check; NOTIZEN.md-Migrationssektion (1–6, 12 Schritte); TECHO5-Recherche + rec.img-Analyse; **TWRP offline verifiziert** (`3.7.0_9-0`); `aufgaben.md` + `doku.md` angelegt |
 | 16.12.2026 | **Phase-2-Backup ✅** (§2.6): 7 Partition-Dumps + `SHA256SUMS.txt`, On-device-Verifikation recovery/p20/p21 identisch, p23-Hash-Divergenz als Point-in-time-Effekt aufgeklärt; 4 jxl-App-Tarballs (tar-Workaround via `/data/local/tmp`); `doku.md` §2.6 + `aufgaben.md` Phase 2 |
 | 17.12.2026 | **TWRP-UI bestätigt** (fb0-Dump, `3.7.0_9-0`, Hauptmenü DE); **Phase 3 ✅**: Amp-Tabelle aus Lineage-Boot = Fire OS 7080 Tabelle B (2 Trailing-Einträge), `speaker-config [1]`, JD9365 KD/HSD getestet; **Dry-Run v1.6.78 grün** (nichts geschrieben); Gerät wartet in TWRP |
-| → | **Nächster Schritt:** SSID/WLAN-Passphrase + SSH-Key besorgen → echtes Flash (`install-athena.py --name ring-off --wifi … --ssh-key …`) |
+| 17.12.2026 | **Phase 4 ✅ Flash:** TECHO5 v1.6.78 (`install-athena.py`, Backup 3615 MiB, system+boot geschrieben/verifiziert, Logo in lk, Settings inkl. HA-Key/SSH-Key/WLAN); Gerät bootet Alpine (`6.18.56-techo5-athena`), IP `.33`, SSH mit `~/.ssh/id_ed25519_techo5`, `slot a good`, `echod` oder 6053 |
+| → | **Nächster Schritt:** Phase 5 — NAS auf Router + DHCP-Reservation, ring-off-Files aufs Gerät, Stack/HA (TECHO5-Addons prüfen), `ha_url`/`ha_token` anpassen |
 
 ## 6. Offene Risiken / Fragen
 

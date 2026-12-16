@@ -72,14 +72,22 @@ Referenzen: `NOTIZEN.md` (besonders §1–6 + Migrationsschritte 1–12), `doku.
       (system 284 MiB, boot 12,9 MB), Speaker-Tuning Tabelle B in Boot-Slot, Boot-Logo TECHO5
 - [x] Installer-Prüfpunkte bestätigt: `by-name` hat boot p20 / system p21 / userdata p23 /
       tee1_real / lk_real / lk / lk2_real (Dry-Run bestand die Partitionsprüfung)
-- [ ] Echtes Flash: `python3 tools/install-athena.py --name ring-off --wifi <SSID> --ssh-key <key.pub>`
-      (Passphrase per Prompt oder `--wifi-passphrase-file`) — **braucht SSID + WLAN-Passphrase
-      + SSH-Key vom Nutzer; Gerät ist bereit in TWRP**
-- [ ] **Nur `boot` (p20) + `system` (p21) flashen** — `tee1`, `lk`, Preloader **nie schreiben** (Brick!)
-- [ ] Boot-Logo macht nur der Installer (`--amazon-logo` skipped es)
-- [ ] Rescue-Plan bereitlegen: USB-Serial-Console = Root-Shell, RNDIS 172.16.42.1
-- [ ] Flash erfolgreich: Unit bootet Alpine, SSH per WLAN erreichbar, `slotctl` vorhanden,
-      `/data/techo5` existiert ✅ getestet
+- [x] Echtes Flash (17.12.2026): `install-athena.py --name ring-off --wifi "Home Base"
+      --wifi-passphrase-file … --ssh-key ~/.ssh/id_ed25519_techo5.pub --no-watch --force`
+      → Backup 3615 MiB gelesen (p12-vendor etc.; `mmcblk1boot0` nicht lesbar = /dev/null, nie
+      geschrieben), `system` p21 geschrieben + zurückgelesen + SHA256 ✓ + grow_store ✓,
+      `boot` p20 geschrieben + zurückgelesen + SHA256 ✓, Settings geschrieben
+      (Name `ring-off`, HA-Key in `backups/G091GG102314048E/home-assistant.key`, SSH-Key,
+      WLAN `Home Base`), Boot-Logo in `lk` p18 geschrieben ✓, Reboot
+- [x] **Nur `boot` (p20) + `system` (p21)** (plus Installer-Logo-Slot in `lk`) — `tee1`, Preloader,
+      `vendor`, `recovery` unberührt (Installer bestätigt)
+- [x] Boot-Logo: TECHO5-Logo in `lk` p18 geschrieben und zurückgelesen
+- [x] Rescue: USB-Serial-Console vorhanden (`/dev/ttyACM0` auf PC), RNDIS `172.16.42.1` aktiv (usb0)
+- [x] **Flash erfolgreich, Unit bootet Alpine** (17.12.2026): Kernel `6.18.56-techo5-athena`
+      aarch64, Alpine 3.24.2; SSH `root@192.168.178.33` mit `~/.ssh/id_ed25519_techo5` ✓;
+      `/usr/local/sbin/slotctl`: `active a · booted a · slot a: good · slot b: empty`;
+      `/store/userdata/techo5` existiert (+ `techo5-linux/`, `misc/techo5/name=ring-off`);
+      WLAN `Home Base` verbunden, IP `.33`; `echod` läuft, Port 6053 offen
 
 ## Phase 5 — Stack auf dem Show
 
