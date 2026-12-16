@@ -26,6 +26,13 @@ webapp/frontend/dist/
 # A second one from a local bun install would only drift.
 webapp/frontend/bun.lock
 
+# Migration: Show-Backups (6,6 GB Partition-Dumps) + Device-ID-Backups (persönliche Daten)
+backups/
+backup/
+
+# Migration: Show-spezifische Notizen (Device-IDs, IPs)
+NOTIZEN.md
+
 # macOS
 .DS_Store
 

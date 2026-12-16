@@ -88,4 +88,15 @@ if ! has_token; then
   ) &
 fi
 
+# ── Apply patched camera.js (snapshot-Entity entfernt + URL-Basis localhost) ──
+# Der Patch liegt persistent im gemounteten ./config-Verzeichnis (Host) und wird
+# vor jedem Container-Start in das Image-Verzeichnis kopiert, da /app/ring-mqtt/
+# nur im Container existiert (Recreate würde den Patch sonst verlieren).
+PATCHED=/config/camera.js
+TARGET=/app/ring-mqtt/devices/camera.js
+if [ -f "$PATCHED" ] && [ -f "$TARGET" ] && ! diff -q "$PATCHED" "$TARGET" >/dev/null 2>&1; then
+  cp "$PATCHED" "$TARGET"
+  echo "ring-mqtt-init: applied patched camera.js"
+fi
+
 exec /init
