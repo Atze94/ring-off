@@ -14,6 +14,8 @@ Alpine 3.24) und beherbergt den kompletten ring-off-Stack ohne PC.
 | `/data/alpine/opt/ring-off/nas.env` | Zugangsdaten der FRITZ!Box (chmod 600, nicht im Repo) |
 | `/data/ha/` | arm64-Alpine-Chroot mit Home Assistant 2026.7.2 (geprüfte Pakete) |
 | `/data/ha-config/` | HA-Config (per Bind-Mount auf `/data/ha/config`), inkl. `.storage`, `llt_token.txt`, DB |
+| `/data/ha-config/whisper-models/` | whisper.cpp-Modell `ggml-base-q5_1.bin` für lokales STT |
+| `/data/techo5-linux/start-voice.sh` | Startet whisper-server + Wyoming-ASR-Bridge (aus `show/start-voice.sh`) |
 | `/videos` (im armv7-Chroot) | Kurzzeitiges Aufnahme-Staging; Clips werden nach dem Upload auf die NAS gelöscht |
 | `/videos/.cache/<device_id>/` | On-Demand-Cache der Webapp für NAS-Wiedergabe (max. 300 MB, 2 h) |
 
@@ -59,6 +61,23 @@ Der `rc.local` übernimmt Mounts und Watchdog. Die Config wurde aus dem PC-Conta
 Der `default_config`-Start setzt 158 Komponenten und liefert `camera.localhost` sowie die
 11 `vorderseite`-MQTT-Entities. Der Grafik-Frontend-Stack ist auf ARM64 lauffähig; der
 Rootfs wurde auf ~1,8 GB eingekürzt (unbenutzte optionale Integrationen entfernt).
+
+## Sprachassistent (HA Assist)
+
+TECHO5/echod weckt lokal auf „Alexa“ und leitet den Ton an die HA-Assist-Pipeline weiter
+(kein Amazon-Alexa). Damit der Assistent antwortet, laufen STT/TTS komplett lokal auf dem Show:
+
+- **STT:** Alpine-Paket `whisper-server` (whisper.cpp) im arm64-Chroot, Modell
+  `/data/ha-config/whisper-models/ggml-base-q5_1.bin`, HTTP `127.0.0.1:8090`.
+- **Wyoming-Bridge:** `show/wyoming-whisper.py` → `/data/ha-config/wyoming-whisper.py`,
+  lauscht auf `127.0.0.1:10300`; in HA als Integration `wyoming` (Host `127.0.0.1`, Port `10300`)
+  eingerichtet, Entity `stt.whisper_cpp`.
+- **TTS:** HA-Integration `picotts` (`pico2wave`, `de-DE`) → Entity `tts.pico_tts_de_de`.
+- **Pipeline:** Sprache `de`, Conversation `conversation.home_assistant` (`de`),
+  STT `stt.whisper_cpp` (`de`), TTS `tts.pico_tts_de_de` (`de-DE`), `prefer_local_intents`.
+- **Start:** `show/start-voice.sh` (PID-Dateien in `/run`), von `rc.local` vor HA gestartet
+  und alle 20 s überwacht. Logs: `/data/ha-config/whisper-server.log` und
+  `/data/ha-config/wyoming-whisper.log`.
 
 ## Check/Inbetriebnahme
 

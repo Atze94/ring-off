@@ -252,6 +252,34 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
   Gerät „Echo-Schow-8“ danach mit `static_dhcp=1`, `.33` verifiziert.
 - **Offen:** Live-Betrieb über mehrere Tage beobachten.
 
+### 2.12 Sprachassistent (HA Assist) auf dem Show ✅ (17.12.2026)
+
+- **Ursache „Assistent kann nicht antworten“:** TECHO5 weckt bei „Alexa“ lokal über
+  `echod`/ESPHome und schickt den Ton an die HA-Assist-Pipeline. Diese hatte noch keine
+  STT-/TTS-Engine (`validation-error: the pipeline does not support speech-to-text`);
+  Alexa selbst läuft nicht auf dem Show.
+- **Lokales STT:** Alpine-Paket `whisper-server` (whisper.cpp 1.9.3) im arm64-HA-Chroot,
+  Modell `ggml-base-q5_1.bin` unter `/data/ha-config/whisper-models/`, HTTP auf
+  `127.0.0.1:8090` (`-l de -t 4`). `show/wyoming-whisper.py` übersetzt Wyoming-ASR
+  (`tcp://127.0.0.1:10300`) auf den whisper-server; HA-Integration `wyoming` (Entry
+  `whisper.cpp`) nutzt sie als `stt.whisper_cpp`.
+- **Lokales TTS:** HA-Integration `picotts` (`tts.pico_tts_de_de`, `pico2wave` ist im
+  HA-Image enthalten, Sprache `de-DE`).
+- **Pipeline:** „Home Assistant“ auf `language=de`, `conversation_engine=conversation.home_assistant`
+  (`conversation_language=de`), `stt_engine=stt.whisper_cpp`, `stt_language=de`,
+  `tts_engine=tts.pico_tts_de_de`, `tts_language=de-DE`, `prefer_local_intents=true`.
+  Wetter-Entity `weather.forecast_home` für Assist freigegeben.
+- **Verifiziert:** Wyoming-Transkription „Wie spät ist es?“ exakt, HA-Pipeline
+  STT → Intent → TTS liefert „Es ist 11:55“ (Antwortzeit ~5 s auf dem Show);
+  Konversation „Wie ist das Wetter?“ → „8,3 Grad und bewölkt“.
+- **Autostart:** `show/start-voice.sh` startet whisper-server + Wyoming-Bridge mit
+  PID-Dateien in `/run`; `rc.local` startet sie vor HA und überwacht sie alle 20 s.
+  Logs: `/data/ha-config/whisper-server.log`, `/data/ha-config/wyoming-whisper.log`.
+  `/data` belegt ~2,7 GB (Modelle ~90 MB), RAM ~920 MB belegt / ~810 MB frei.
+- **Hinweis:** `wyoming==1.9.0` wurde per `pip` in die HA-Site-Packages nachinstalliert
+  (HA läuft weiter mit `--skip-pip`). Der Piper-Tarball unter `/data/ha-config/piper`
+  wird nicht genutzt und kann entfernt werden.
+
 ## 3. Migration — Plan
 
 ### Schritt-für-Schritt (Detail: `NOTIZEN.md` §5 + Checkliste: `aufgaben.md`)

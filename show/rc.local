@@ -13,16 +13,18 @@ done
 
 # Open inbound ports for the webapp and WebRTC on the TECHO5 Wi-Fi firewall.
 # TECHO5-IN ends with DROP; inserting at the top keeps that policy for the rest.
+# Ports: 8080 webapp, 8555 WebRTC, 8123 HA, 1984 go2rtc-API, 8554 RTSP.
 for T in iptables-legacy ip6tables-legacy; do
   command -v "$T" >/dev/null 2>&1 || continue
-  "$T" -C TECHO5-IN -p tcp --dport 8080 -j ACCEPT 2>/dev/null || \
-    "$T" -I TECHO5-IN 1 -p tcp --dport 8080 -j ACCEPT
-  "$T" -C TECHO5-IN -p tcp --dport 8555 -j ACCEPT 2>/dev/null || \
-    "$T" -I TECHO5-IN 1 -p tcp --dport 8555 -j ACCEPT
+  for P in 8080 8555 8123 1984 8554; do
+    "$T" -C TECHO5-IN -p tcp --dport $P -j ACCEPT 2>/dev/null || \
+      "$T" -I TECHO5-IN 1 -p tcp --dport $P -j ACCEPT
+  done
   "$T" -C TECHO5-IN -p udp --dport 8555 -j ACCEPT 2>/dev/null || \
     "$T" -I TECHO5-IN 1 -p udp --dport 8555 -j ACCEPT
-  "$T" -C TECHO5-IN -p tcp --dport 8123 -j ACCEPT 2>/dev/null || \
-    "$T" -I TECHO5-IN 1 -p tcp --dport 8123 -j ACCEPT
+  # Govee LAN discovery replies (Home Assistant govee_light_local listens on UDP 4002).
+  "$T" -C TECHO5-IN -p udp --dport 4002 -j ACCEPT 2>/dev/null || \
+    "$T" -I TECHO5-IN 1 -p udp --dport 4002 -j ACCEPT
 done
 
 # Mount the pseudo filesystems the chroot needs (lost on every reboot).
@@ -38,6 +40,18 @@ mountpoint -q "$HA/dev"  || mount --bind /dev "$HA/dev"
 mountpoint -q "$HA/sys"  || mount --bind /sys "$HA/sys"
 mkdir -p "$HA/config" "$HACFG"
 mountpoint -q "$HA/config" || mount --bind "$HACFG" "$HA/config"
+
+# Local voice for Home Assistant Assist: whisper.cpp + Wyoming bridge.
+# Started before Home Assistant so the wyoming integration can connect at boot.
+/data/techo5-linux/start-voice.sh
+sleep 3
+(
+  while true; do
+    /data/techo5-linux/start-voice.sh
+    sleep 20
+  done
+) &
+
 (
   while true; do
     echo "[rc.local] $(date '+%F %T') starting homeassistant" >> /data/techo5-linux/ha.log

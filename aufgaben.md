@@ -124,6 +124,11 @@ Referenzen: `NOTIZEN.md` (besonders §1–6 + Migrationsschritte 1–12), `doku.
 - [x] `llt_token.txt` + Webapp-`ha_token` intakt; HA-REST `/api/config` = `2026.7.2`, `RUNNING`
 - [x] HA nativ im arm64-Alpine-Chroot `/data/ha` (Image 2026.7.2 arm64, auf ~1,8 GB gekürzt;
       Config-Bind-Mount `/data/ha-config → /data/ha/config`; `--skip-pip`)
+- [x] Sprachassistent HA Assist: Ursache „Assistent kann nicht antworten“ = fehlende
+      STT/TTS-Engine in der Pipeline; lokal gelöst mit `whisper-server` (base-q5_1) +
+      Wyoming-Bridge (`stt.whisper_cpp`), Pico TTS (`tts.pico_tts_de_de`), Pipeline `de`,
+      Conversation `de`; STT→Intent→TTS getestet („Wie spät ist es?“ → „Es ist 11:55“),
+      Wetter freigegeben („8,3 Grad und bewölkt“); Autostart via `start-voice.sh` in `rc.local`
 - [ ] ESPHome-Integration: Device Port 6053 (`echod`) — optional/nicht Teil des ring-off-Stacks
 - [ ] Live-Schalter Stereo (2 Speaker, Mono default, kein Restart) — optional, nicht umgesetzt
 - [x] HA-REST-Check: `curl -H "Authorization: Bearer …" http://192.168.178.33:8123/api/…`
