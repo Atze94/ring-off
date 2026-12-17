@@ -27,7 +27,7 @@ import secrets
 import threading
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
@@ -80,6 +80,15 @@ WEBRTC_PORT       = int(os.getenv("WEBRTC_PORT",        "8555"))
 # reach this app, which is the same machine in the standard compose setup. Set
 # it when the app sits behind a reverse proxy on another host.
 WEBRTC_CANDIDATE_HOST = os.getenv("WEBRTC_CANDIDATE_HOST", "").strip()
+# Optional NAS offload: final clips live on the FRITZ!Box disk, reached over FTP
+# (the TECHO5 kernel has no CIFS client). Local /videos is only a transient
+# staging directory; the webapp lists the NAS and caches clips on playback.
+NAS_FTP_HOST = os.getenv("NAS_FTP_HOST", "").strip()
+NAS_FTP_PORT = int(os.getenv("NAS_FTP_PORT", "21"))
+NAS_FTP_USER = os.getenv("NAS_FTP_USER", "").strip()
+NAS_FTP_PASS = os.getenv("NAS_FTP_PASS", "")
+NAS_FTP_ROOT = (os.getenv("NAS_FTP_ROOT", "/RingOff").strip() or "/RingOff").rstrip("/")
+NAS_CACHE_DIR = VIDEO_PATH / ".cache"
 def _app_version() -> str:
     """One version for the UI, the image and the Ring User-Agent.
 
@@ -1495,42 +1504,228 @@ async def get_ha_entities():
 
 # ── Recordings browser ────────────────────────────────────────────────────────
 
-@app.get("/api/recordings")
-async def get_recordings():
-    if not VIDEO_PATH.exists():
+# ── NAS (FRITZ!Box FTP) helpers ───────────────────────────────────────────────
+_FTP_MONTHS = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+
+
+def _nas_enabled() -> bool:
+    return bool(NAS_FTP_HOST and NAS_FTP_USER)
+
+
+def _nas_connect():
+    from ftplib import FTP
+    ftp = FTP()
+    ftp.connect(NAS_FTP_HOST, NAS_FTP_PORT, timeout=15)
+    ftp.login(NAS_FTP_USER, NAS_FTP_PASS)
+    ftp.set_pasv(True)
+    return ftp
+
+
+def _nas_parse_list(lines):
+    """Parse FRITZ!Box Unix-style LIST output (MLSD is not supported)."""
+    now = datetime.now(timezone.utc)
+    for line in lines:
+        parts = line.split(None, 8)
+        if len(parts) < 9:
+            continue
+        perms, _, _, _, size_s, mon, day, year_or_time, name = parts
+        if name in (".", ".."):
+            continue
+        try:
+            size = int(size_s)
+        except ValueError:
+            size = 0
+        mtime = None
+        try:
+            month = _FTP_MONTHS.get(mon[:3].lower())
+            if month:
+                if ":" in year_or_time:
+                    hh, mm = year_or_time.split(":", 1)
+                    dt = datetime(now.year, month, int(day), int(hh), int(mm),
+                                  tzinfo=timezone.utc)
+                    if dt > now + timedelta(days=1):
+                        dt = dt.replace(year=now.year - 1)
+                else:
+                    dt = datetime(int(year_or_time), month, int(day),
+                                  tzinfo=timezone.utc)
+                mtime = dt.timestamp()
+        except Exception:
+            pass
+        yield name.rstrip("/"), perms.startswith("d"), size, mtime
+
+
+def _nas_list_recordings_sync():
+    if not _nas_enabled():
         return []
     clips = []
-    for device_dir in sorted(VIDEO_PATH.iterdir()):
-        if not device_dir.is_dir():
-            continue
-        for clip in sorted(device_dir.glob("*.mp4"), reverse=True):
-            stat = clip.stat()
-            clips.append({
-                "device_id": device_dir.name,
-                "filename":  clip.name,
-                "path":      f"{device_dir.name}/{clip.name}",
-                "size":      stat.st_size,
-                "created":   datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
-                "kind":      "ding" if "_ding" in clip.stem else "motion",
-            })
+    ftp = None
+    try:
+        ftp = _nas_connect()
+        lines = []
+        try:
+            ftp.retrlines(f"LIST {NAS_FTP_ROOT}", lines.append)
+        except Exception:
+            return []
+        devices = [name for name, is_dir, _, _ in _nas_parse_list(lines) if is_dir]
+        for device_id in devices:
+            lines = []
+            try:
+                ftp.retrlines(f"LIST {NAS_FTP_ROOT}/{device_id}", lines.append)
+            except Exception:
+                continue
+            for name, is_dir, size, mtime in _nas_parse_list(lines):
+                if is_dir or not name.lower().endswith(".mp4"):
+                    continue
+                created = (datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat()
+                           if mtime else datetime.now(timezone.utc).isoformat())
+                clips.append({
+                    "device_id": device_id,
+                    "filename":  name,
+                    "path":      f"{device_id}/{name}",
+                    "size":      size,
+                    "created":   created,
+                    "kind":      "ding" if "_ding" in Path(name).stem else "motion",
+                })
+    except Exception as e:
+        print(f"NAS list failed: {e}")
+    finally:
+        if ftp is not None:
+            try:
+                ftp.quit()
+            except Exception:
+                pass
     return clips
 
 
-def _clip_path(device_id: str, filename: str) -> Path:
-    """Resolve a clip inside VIDEO_PATH, or raise. Only .mp4 files qualify."""
+def _nas_fetch_to_cache_sync(device_id: str, filename: str) -> Path:
+    """Download a NAS clip into the local playback cache (atomic).
+
+    FRITZ!Box's FTP SIZE reply is unreliable (it can report a size larger than
+    the bytes RETR actually returns), so the expected size comes from LIST.
+    """
+    remote = f"{NAS_FTP_ROOT}/{device_id}/{filename}"
+    cache_file = NAS_CACHE_DIR / device_id / filename
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cache_file.with_name(cache_file.name + ".part")
+    ftp = _nas_connect()
+    try:
+        lines = []
+        ftp.retrlines(f"LIST {NAS_FTP_ROOT}/{device_id}", lines.append)
+        expected = None
+        for name, is_dir, size, _mtime in _nas_parse_list(lines):
+            if not is_dir and name == filename:
+                expected = size
+                break
+        if expected is None:
+            raise HTTPException(404, "Clip not found")
+        with open(tmp, "wb") as fh:
+            ftp.retrbinary(f"RETR {remote}", fh.write, blocksize=65536)
+        actual = tmp.stat().st_size
+        if expected and actual != expected:
+            raise HTTPException(502, "NAS clip download incomplete")
+        tmp.replace(cache_file)
+        return cache_file
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
+        try:
+            ftp.quit()
+        except Exception:
+            pass
+
+
+def _nas_delete_sync(device_id: str, filename: str) -> bool:
+    if not _nas_enabled():
+        return False
+    remote = f"{NAS_FTP_ROOT}/{device_id}/{filename}"
+    ftp = None
+    try:
+        ftp = _nas_connect()
+        ftp.delete(remote)
+        return True
+    except Exception as e:
+        print(f"NAS delete failed for {remote}: {e}")
+        return False
+    finally:
+        if ftp is not None:
+            try:
+                ftp.quit()
+            except Exception:
+                pass
+
+
+@app.get("/api/recordings")
+async def get_recordings():
+    clips = []
+    seen = set()
+    if VIDEO_PATH.exists():
+        for device_dir in sorted(VIDEO_PATH.iterdir()):
+            if not device_dir.is_dir() or device_dir.name.startswith("."):
+                continue
+            for clip in sorted(device_dir.glob("*.mp4"), reverse=True):
+                stat = clip.stat()
+                path = f"{device_dir.name}/{clip.name}"
+                seen.add(path)
+                clips.append({
+                    "device_id": device_dir.name,
+                    "filename":  clip.name,
+                    "path":      path,
+                    "size":      stat.st_size,
+                    "created":   datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+                    "kind":      "ding" if "_ding" in clip.stem else "motion",
+                })
+    if _nas_enabled():
+        for clip in await asyncio.to_thread(_nas_list_recordings_sync):
+            if clip["path"] not in seen:
+                clips.append(clip)
+    clips.sort(key=lambda c: (c["device_id"], c["filename"]), reverse=True)
+    return clips
+
+
+def _valid_clip_parts(device_id: str, filename: str) -> None:
+    """Reject path traversal; only .mp4 names qualify."""
     for part in (device_id, filename):
         if (not part or part in (".", "..") or ".." in part
                 or "/" in part or "\\" in part or part.startswith(".")):
             raise HTTPException(400, "Invalid path")
+    if not filename.lower().endswith(".mp4"):
+        raise HTTPException(404, "Clip not found")
+
+
+def _clip_path(device_id: str, filename: str) -> Path:
+    """Resolve a clip inside VIDEO_PATH, or raise. Only .mp4 files qualify."""
+    _valid_clip_parts(device_id, filename)
     clip_path = VIDEO_PATH / device_id / filename
-    if clip_path.suffix != ".mp4" or not clip_path.is_file():
+    if not clip_path.is_file():
         raise HTTPException(404, "Clip not found")
     return clip_path
 
 
 @app.get("/recordings/files/{device_id}/{filename}")
 async def serve_recording(device_id: str, filename: str, request: Request):
-    clip_path = _clip_path(device_id, filename)
+    _valid_clip_parts(device_id, filename)
+    clip_path = VIDEO_PATH / device_id / filename
+    if not clip_path.is_file():
+        # Not staged locally (already moved to the NAS): fetch on demand into
+        # the playback cache, then serve it with full Range support.
+        cache_path = NAS_CACHE_DIR / device_id / filename
+        if not cache_path.is_file():
+            if not _nas_enabled():
+                raise HTTPException(404, "Clip not found")
+            try:
+                clip_path = await asyncio.to_thread(
+                    _nas_fetch_to_cache_sync, device_id, filename)
+            except HTTPException:
+                raise
+            except Exception as e:
+                raise HTTPException(502, f"Could not fetch clip from NAS: {e}")
+        else:
+            clip_path = cache_path
 
     file_size = clip_path.stat().st_size
     range_header = request.headers.get("range")
@@ -1587,7 +1782,18 @@ async def serve_recording(device_id: str, filename: str, request: Request):
 @app.delete("/api/recordings/{device_id}/{filename}")
 async def delete_recording(device_id: str, filename: str):
     # Same rules as serving: this used to delete any file in a camera folder.
-    _clip_path(device_id, filename).unlink()
+    _valid_clip_parts(device_id, filename)
+    local = VIDEO_PATH / device_id / filename
+    cache = NAS_CACHE_DIR / device_id / filename
+    deleted = False
+    for path in (local, cache):
+        if path.is_file():
+            path.unlink()
+            deleted = True
+    if _nas_enabled():
+        deleted = await asyncio.to_thread(_nas_delete_sync, device_id, filename) or deleted
+    if not deleted:
+        raise HTTPException(404, "Clip not found")
     return {"success": True}
 
 # ── MJPEG streaming via ffmpeg ────────────────────────────────────────────────

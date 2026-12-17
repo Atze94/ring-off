@@ -171,6 +171,85 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
 - **Rückweg Fire OS:** in `docs/install-athena.md` / Installer-Ausgabe (TWRP: p21-system.img,
   p20-boot.img zurück; TWRP bleibt in recovery).
 
+### 2.9 Phase 5 — Stack auf dem Show ✅ (17.12.2026)
+
+- **Chroot statt Container:** TECHO5 hat kein nutzbares apk/podman und keine CIFS/FUSE-Module
+  (`/proc/filesystems` nur nfs/nfs4; FRITZ!Box bietet kein NFS). Daher eigener
+  Alpine-**armv7**-Chroot unter `/data/alpine` (armhf-Chroot schied mit SIGILL aus; armv7
+  läuft, 3.24.4). Enthalten: Node v24.24.0, Python 3.14.11, ffmpeg 8.1.4, Mosquitto 2.1.2,
+  go2rtc 1.11.0 (`go2rtc_linux_arm`), ring-mqtt 5.9.3, Webapp + Recorder + NAS-Sync.
+  `/store` bleibt read-only; `/data/alpine` ist `/store/userdata` (3,4 GB, 2,6 GB frei).
+- **Node-Befund:** `worker_threads` crasht in diesem armv7-Node sofort mit SIGILL (rc=132),
+  auch mit `--jitless`/`--no-opt`. Ersatz: `lib/child-worker.js` (Child-Prozess + IPC statt
+  Thread) + `lib/worker-compat.js` (`parentPort`/`workerData`). ring-mqtt-Patches auf dem
+  Gerät: `devices/camera.js` (ChildWorker + Snapshot-/localhost-Patch aus `config/camera.js`),
+  `devices/camera-livestream.js`, `lib/streaming/webrtc-connection.js`; `ffmpeg-for-homebridge`
+  liefert `/usr/bin/ffmpeg` (x64-Binary entfernt). Dateien + Anleitung: `show/`.
+- **NAS ohne Mount:** FRITZ!Box-Zugang per FTP (Port 21), Upload/Download/MKD/DELE/RNFR/RMD
+  verifiziert. Recorder schreibt lokal nach `/videos`; `nas_sync.py` verschiebt fertige Clips
+  per FTP nach `/RingOff/<device_id>/`, löscht die lokale Kopie danach und räumt NAS-Retention
+  sowie den Webapp-Cache auf. Credentials liegen nur auf dem Gerät in
+  `/opt/ring-off/nas.env` (chmod 600, in `.gitignore`).
+- **FRITZ!Box-Eigenheiten:** `SIZE` liefert bei `.mp4`/Mehrfachaufrufen zu große Werte
+  (z. B. 7969577 statt 7938842) → Größenprüfung nur über `LIST`; `REST`-Downloads liefern
+  ebenfalls zu viele Bytes. `SITE QUOTA` meldet 1540 MiB Limit / ~1356 MiB frei. Daher:
+  30-Tage-Retention als Obergrenze **plus** `ensure_nas_space()` mit 64-MB-Reserve, das vor
+  einem Upload die ältesten NAS-Clips löscht (effektiv ~1,5 GB statt ~9 GB).
+- **Webapp-NAS:** `webapp/main.py` vereinigt lokale + NAS-Clips in `/api/recordings`, holt
+  Clips beim Abspielen per On-Demand-Cache nach `/videos/.cache/<device_id>/` (Größencheck
+  per `LIST`) und löscht auf Wunsch lokal, Cache und NAS. HTTP-Range (206) und Download (200)
+  auf NAS-Clips getestet; Cache-Limit 300 MB / 2 h in `nas_sync.py`.
+- **Start/Logs:** `/data/techo5-linux/rc.local` wartet auf Default-Route, öffnet im
+  `TECHO5-IN`-Firewall die Ports 8080/8123/8555, mountet `proc`/`dev`/`sys` und startet
+  `/opt/ring-off/supervise.sh` mit Watchdog. Supervisor startet Mosquitto, ring-mqtt,
+  go2rtc, Recorder, Webapp und NAS-Sync mit 3-s-Neustart; Logs unter
+  `/data/alpine/var/log/ring-off/`. `camera.js` wird vor ring-mqtt-Start aus `/config/`
+  kopiert, damit der Patch Neustarts überlebt.
+- **Ring-Pairing:** `ring-state.json` + `config.json` unverändert übernommen; Kamera online,
+  Battery ~91 %, kein Re-Login.
+
+### 2.10 Phase 6 — Home Assistant auf dem Show ✅ (17.12.2026)
+
+- **Kein PC-Container mehr:** PC-HA-Container (`homeassistant`, `stable` = 2026.7.2)
+  gestoppt; Config (`.storage/`, `llt_token.txt`, `configuration.yaml`, DB) gesichert und
+  auf den Show kopiert. HA läuft native im **arm64**-Alpine-Chroot `/data/ha`
+  (Kernel aarch64, kein QEMU), Config per Bind-Mount `/data/ha-config` → `/data/ha/config`.
+- **Image/Platz:** `ghcr.io/home-assistant/home-assistant:2026.7.2` (arm64) entpackt 2,5 GB;
+  ungenutzte optionale Pakete entfernt → ~1,8 GB (von 3,4 GB `/data` bleiben ~0,8 GB frei;
+  `hass_frontend` 296 MB bleibt). Nach dem Pruning fehlende Pakete (`aiohasupervisor`,
+  `esphome_dashboard_api`, `bleak_esphome`, `backoff`, `typer`) aus dem Original-Tar
+  nachgeliefert; HA startet mit `--skip-pip`.
+- **Laufzeit:** `default_config` lädt 158 Komponenten; `/api/config` = `2026.7.2`, `RUNNING`,
+  `Europe/Berlin`; 32 States, darunter alle 11 `vorderseite`-MQTT-Entities und
+  `camera.localhost` (Generic Camera: `rtsp://ring-mqtt:8554/<device_id>_live` via
+  Chroot-`/etc/hosts`). Snapshot-Proxy `/api/camera_proxy/camera.localhost` liefert HTTP 200
+  JPEG 1920×1080 (~90 KB). Webapp-`ha_url` steht auf `http://127.0.0.1:8123`; Status
+  `ha_configured:true`.
+- **Autostart:** `rc.local` bindet `/data/ha-config` ein und startet HA in einer eigenen
+  Watchdog-Schleife (Log `/data/techo5-linux/ha.log`, Konsole `console.log` im Config-Dir).
+- **Nicht umgesetzt (optional):** ESPHome-Integration des TECHO5 (`echod`, Port 6053) und
+  Stereo-Schalter; für den Ring-/Recorder-Betrieb nicht erforderlich.
+
+### 2.11 Phase 7 — Endverifikation ✅ (17.12.2026)
+
+- **Patch-Diff:** `diff -q /data/alpine/config/camera.js
+  /data/alpine/app/ring-mqtt/devices/camera.js` = identisch (sha256 `9acd9122…`); ChildWorker-
+  Import und Snapshot-/localhost-Patch aktiv.
+- **Motion-Test nach Reboot:** MQTT `motion/state ON` → Recorder nimmt 60-s-Clip auf
+  (`20261217_012625_motion.mp4`, 8.116.384 B), `nas_sync` lädt nach
+  `/RingOff/649a63298e6e/` hoch, lokale Datei wird gelöscht. Webapp `/api/recordings` listet
+  11 Clips, Range-Request `0-1023` → HTTP 206, HA `binary_sensor.vorderseite_motion` = `on`
+  während der Bewegung, `camera.localhost` Snapshot 200 JPEG.
+- **Reboot-Autostart:** Kaltstart getestet — `rc.local` startet beide Chroots; ring-mqtt,
+  go2rtc (8554 intern + 8556/1984 extern), Mosquitto, Recorder, Webapp, NAS-Sync und HA
+  laufen ohne manuellen Eingriff; Webapp/HA extern erreichbar (`:8080`, `:8123`);
+  ~580 MB RAM belegt (1,9 GB verfügbar), `/data` 2,5 GB belegt / ~0,8 GB frei.
+- **Tests:** `pytest` (184 Tests) nach dem NAS-Webapp-Patch grün; angepasst wurde nur die
+  HTTP-Status-Erwartung für Nicht-MP4-Dateien (404 statt 400).
+- **Offen:** DHCP-Reservation `.33` auf der FRITZ!Box (TR-064 `Hosts:1` bietet keine
+  Static-Lease-Aktion; Web-UI-Login PBKDF2/BlockTime — pragmatisch nachgezogen, FRITZ!Box
+  hält die Lease normalerweise stabil); Live-Betrieb über mehrere Tage beobachten.
+
 ## 3. Migration — Plan
 
 ### Schritt-für-Schritt (Detail: `NOTIZEN.md` §5 + Checkliste: `aufgaben.md`)
@@ -203,8 +282,12 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
 | Artefakt | Pfad |
 |---|---|
 | ring-off-Projekt | `/var/home/bazzite/Schreibtisch/Arbeit/Project x/Ring Kamera/ring-off/` |
-| Ring-Token | `.../ring-off/data/ring-state.json` |
-| camera.js-Patch | `.../ring-off/config/camera.js` (+ `.orig`, `ring-mqtt-init.sh`) |
+| Ring-Token | `.../ring-off/data/ring-state.json` (auf Show: `/data/alpine/ring-mqtt-data/...` → `/data/...`) |
+| camera.js-Patch | `.../ring-off/config/camera.js` (+ `.orig`, `ring-mqtt-init.sh`) · Show: `show/ring-mqtt/` |
+| Show-Deployment | `.../ring-off/show/` (README, rc.local, supervise.sh, nas_sync, ring-mqtt-Patches) |
+| Show-Daten | `/data/alpine/` (armv7 ring-off) · `/data/ha/` (arm64 HA) · `/data/ha-config/` · `/data/techo5-linux/rc.local` |
+| NAS-Sync | `recorder/nas_sync.py` (Show: `/data/alpine/opt/ring-off/nas_sync.py`) |
+| NAS-Zugang Show | `/data/alpine/opt/ring-off/nas.env` (chmod 600, nicht in Git) |
 | Notizen/Plan/Doku | `NOTIZEN.md`, `PLAN.md`, `CHANGELOG.md`, `doku.md`, `aufgaben.md` |
 | TWRP-Ramdisk (entpackt) | `/tmp/opencode/rec_rd/` (2169 Dateien) |
 | Ramdisk-Binär | `/tmp/opencode/rec_ramdisk.bin` (45,9 MB newc-cpio) |
@@ -237,7 +320,9 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
 | 16.12.2026 | **Phase-2-Backup ✅** (§2.6): 7 Partition-Dumps + `SHA256SUMS.txt`, On-device-Verifikation recovery/p20/p21 identisch, p23-Hash-Divergenz als Point-in-time-Effekt aufgeklärt; 4 jxl-App-Tarballs (tar-Workaround via `/data/local/tmp`); `doku.md` §2.6 + `aufgaben.md` Phase 2 |
 | 17.12.2026 | **TWRP-UI bestätigt** (fb0-Dump, `3.7.0_9-0`, Hauptmenü DE); **Phase 3 ✅**: Amp-Tabelle aus Lineage-Boot = Fire OS 7080 Tabelle B (2 Trailing-Einträge), `speaker-config [1]`, JD9365 KD/HSD getestet; **Dry-Run v1.6.78 grün** (nichts geschrieben); Gerät wartet in TWRP |
 | 17.12.2026 | **Phase 4 ✅ Flash:** TECHO5 v1.6.78 (`install-athena.py`, Backup 3615 MiB, system+boot geschrieben/verifiziert, Logo in lk, Settings inkl. HA-Key/SSH-Key/WLAN); Gerät bootet Alpine (`6.18.56-techo5-athena`), IP `.33`, SSH mit `~/.ssh/id_ed25519_techo5`, `slot a good`, `echod` oder 6053 |
-| → | **Nächster Schritt:** Phase 5 — NAS auf Router + DHCP-Reservation, ring-off-Files aufs Gerät, Stack/HA (TECHO5-Addons prüfen), `ha_url`/`ha_token` anpassen |
+| 17.12.2026 | **Phase 5 ✅ Stack auf Show:** Alpine-armv7-Chroot `/data/alpine` (Node-`worker_threads`-SIGILL per ChildWorker-Shim umgangen), ring-mqtt 5.9.3 live, go2rtc/ffmpeg/Recorder/Webapp; NAS per FTP-Sync + Platz-Pruning (FRITZ `SIZE`/`REST` unzuverlässig, `SITE QUOTA` 1,5 GB); Webapp-NAS-Playback/Delete; `rc.local`-Autostart |
+| 17.12.2026 | **Phase 6 ✅ HA auf Show:** arm64-Alpine-Chroot `/data/ha` (HA 2026.7.2 arm64, auf ~1,8 GB gekürzt), Config aus PC-Container per Bind-Mount; 158 Komponenten, 32 States, 11 vorderseite-Entities + `camera.localhost` + Snapshot-Proxy |
+| 17.12.2026 | **Phase 7 ✅ Endverifikation:** Reboot-Autostart (ring-off + HA), Motion → Aufnahme → NAS-Upload → lokale Löschung → Webapp Range-Playback (206), Patch-Diff identisch, 184 pytest grün; Doku/Code ins Repo; offen: DHCP-Reservation, optionale ESPHome-/Stereo-Anbindung, Live-Beobachtung |
 
 ## 6. Offene Risiken / Fragen
 
@@ -248,5 +333,13 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
 - **Speaker-Tabelle:** Lineage-Boot-Image extrahierbar (#535) oder Fire-OS-Boot via `--stock-boot`.
 - **Panel:** JD9365 (`jd936x_id=0x31`) getestet — falls TECHO5 anderes Panel anspricht,
   Speaker-/Panel-Tabelle ggf. erneut prüfen.
-- **URL-Basis:** auf dem Show lösen Host-Netze auf (kein rootlessport) — ggf. `127.0.0.1`/`localhost`
-  belassen oder Show-IP; bei `ha_url` zwingend Show-IP statt `host.docker.internal`.
+- **NAS-Kapazität:** Die FRITZ!Box-Festplatte hat nur ~1,5 GB; die 30-Tage-Retention wird
+  bei Bewegung durch das Platz-Pruning vorzeitig begrenzt (Reserve 64 MB). Bei Bedarf
+  Retention senken oder größere Platte-/FTP-Ziel konfigurieren.
+- **DHCP-Reservation:** Show-MAC `08:91:15:01:de:d9` → `.33` noch nicht in der FRITZ!Box
+  festgenagelt (TR-064 `Hosts:1` unterstützt kein Static Lease; Web-UI-Login ist wegen
+  PBKDF2/BlockTime offen). Solange die Box die Lease normal hält, steigt die IP nicht um.
+- **HA-Ressourcen:** HA läuft mit ~0,3–0,4 GB RAM zusätzlich zu ring-off (~0,6 GB gesamt);
+  knapp, aber stabil. Bei Erweiterungen (ESPHome, viele Add-ons) RAM/Platz prüfen.
+- **Optionale Funktionen:** ESPHome-Device (`echod`, 6053) und Stereo-Schalter wurden bewusst
+  nicht Teil der Migration; sie können später in HA eingerichtet werden.

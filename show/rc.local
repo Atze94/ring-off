@@ -1,0 +1,57 @@
+#!/bin/sh
+# TECHO5 owner hook: start the ring-off chroot stack at boot and keep it alive.
+CH=/data/alpine
+LOG=/data/techo5-linux/rc.local.log
+
+# Wait for network/DHCP (boot.sh normally has it up by now, but be safe).
+i=0
+while ! ip route show default 2>/dev/null | grep -q default; do
+  i=$((i + 1))
+  [ "$i" -ge 60 ] && break
+  sleep 1
+done
+
+# Open inbound ports for the webapp and WebRTC on the TECHO5 Wi-Fi firewall.
+# TECHO5-IN ends with DROP; inserting at the top keeps that policy for the rest.
+for T in iptables-legacy ip6tables-legacy; do
+  command -v "$T" >/dev/null 2>&1 || continue
+  "$T" -C TECHO5-IN -p tcp --dport 8080 -j ACCEPT 2>/dev/null || \
+    "$T" -I TECHO5-IN 1 -p tcp --dport 8080 -j ACCEPT
+  "$T" -C TECHO5-IN -p tcp --dport 8555 -j ACCEPT 2>/dev/null || \
+    "$T" -I TECHO5-IN 1 -p tcp --dport 8555 -j ACCEPT
+  "$T" -C TECHO5-IN -p udp --dport 8555 -j ACCEPT 2>/dev/null || \
+    "$T" -I TECHO5-IN 1 -p udp --dport 8555 -j ACCEPT
+  "$T" -C TECHO5-IN -p tcp --dport 8123 -j ACCEPT 2>/dev/null || \
+    "$T" -I TECHO5-IN 1 -p tcp --dport 8123 -j ACCEPT
+done
+
+# Mount the pseudo filesystems the chroot needs (lost on every reboot).
+mountpoint -q "$CH/proc" || mount -t proc proc "$CH/proc"
+mountpoint -q "$CH/dev"  || mount --bind /dev "$CH/dev"
+mountpoint -q "$CH/sys"  || mount --bind /sys "$CH/sys"
+
+# Home Assistant (arm64 Alpine chroot) — config lives outside the rootfs.
+HA=/data/ha
+HACFG=/data/ha-config
+mountpoint -q "$HA/proc" || mount -t proc proc "$HA/proc"
+mountpoint -q "$HA/dev"  || mount --bind /dev "$HA/dev"
+mountpoint -q "$HA/sys"  || mount --bind /sys "$HA/sys"
+mkdir -p "$HA/config" "$HACFG"
+mountpoint -q "$HA/config" || mount --bind "$HACFG" "$HA/config"
+(
+  while true; do
+    echo "[rc.local] $(date '+%F %T') starting homeassistant" >> /data/techo5-linux/ha.log
+    TZ=Europe/Berlin LANG=C.UTF-8 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+      chroot "$HA" /bin/sh -c 'cd /config && exec /usr/local/bin/python3.14 -m homeassistant --config /config --skip-pip' \
+      >> "$HACFG/console.log" 2>&1
+    echo "[rc.local] $(date '+%F %T') homeassistant exited rc=$?, restarting in 5s" >> /data/techo5-linux/ha.log
+    sleep 5
+  done
+) &
+
+# Watchdog: if the chroot supervisor ever dies, bring it back.
+while true; do
+  chroot "$CH" /opt/ring-off/supervise.sh
+  echo "[rc.local] supervisor exited rc=$?, restarting in 5s"
+  sleep 5
+done

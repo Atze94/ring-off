@@ -1,6 +1,6 @@
 # Ring-Off-Migration auf Echo Show 8 — Aufgaben
 
-Stand: **16.12.2026** — Abhaken erst, wenn erledigt **und getestet** (siehe `doku.md`).
+Stand: **17.12.2026** — Abhaken erst, wenn erledigt **und getestet** (siehe `doku.md`).
 Betriebsmodell: **C — TECHO5-Umstieg** (64-bit Mainline Alpine, nativ ohne Container-Overhead).
 Referenzen: `NOTIZEN.md` (besonders §1–6 + Migrationsschritte 1–12), `doku.md` (Befunde).
 
@@ -91,40 +91,56 @@ Referenzen: `NOTIZEN.md` (besonders §1–6 + Migrationsschritte 1–12), `doku.
 
 ## Phase 5 — Stack auf dem Show
 
-- [ ] router-Festplatte: NAS (NFS oder SMB/CIFS) auf dem Router aktivieren
-- [ ] DHCP-Reservation für die Show (IP statisch)
-- [ ] NAS-Mount auf dem Show (bei TECHO5/Alpine: `/mnt/nas` bzw. `/var/mnt/nas`; NFS/CIFS-Client prüfen)
-- [ ] Recorder-Volume umhängen: Compose-Override / Startskript → `data/videos/` → NAS-Pfad
-      (Bind-Mount oder NFS-Mount direkt im Service)
-- [ ] Retention 30 T prüfen (~9 GB bei Volllast)
-- [ ] ring-off-Files zurückspielen: `data/` (inkl. `ring-state.json` = **Ring-Token**!),
-      `config/camera.js` + `.orig` + `ring-mqtt-init.sh`, Compose-Files, `backup/`
-- [ ] `ring-mqtt-init.sh` ins Startskript (camera.js-Patch **vor** `exec /init`)
-- [ ] `ha_token` + `ha_url` in `data/webapp/settings.json` anpassen (Show-IP statt host.docker.internal)
-- [ ] Autostart: Container/Services `unless-stopped` bzw. OpenRC/Init-Unit je nach Modell
-- [ ] `podman exec ring-mqtt diff -q /config/camera.js /app/ring-mqtt/devices/camera.js` → Patch aktiv
-- [ ] MQTT-Test: `motion/state ON` → Recorder schreibt Clip in NAS-Mount ✅
-- [ ] URL-Basis `localhost` prüfen: Auf dem Show lösen Host-Netze auf — ggf. `127.0.0.1` belassen
+- [x] Router-Festplatte nutzbar: FRITZ!Box-FTP (`fritz0086`, `/RingOff`) verifiziert;
+      NFS/SMB-Mount auf dem Show nicht möglich (TECHO5-Kernel ohne CIFS/FUSE, FRITZ ohne NFS)
+      → **Userspace-FTP-Sync** statt Mount
+- [ ] DHCP-Reservation für die Show (`.33`, MAC `08:91:15:01:de:d9`) in der FRITZ!Box setzen
+      (TR-064 `Hosts:1` ohne Static-Lease; Web-UI-Login PBKDF2/BlockTime — offen)
+- [x] Alpine-**armv7**-Chroot `/data/alpine` (3.24.4) statt Container/Mount; Node 24,
+      Python 3.14, ffmpeg 8.1, Mosquitto 2.1, go2rtc 1.11, ring-mqtt 5.9.3, Webapp, Recorder
+- [x] Recorder-Ablauf: lokal nach `/videos` aufnehmen → `nas_sync.py` lädt per FTP nach
+      `/RingOff/<device_id>/` → lokale Datei löschen; bei Platzmangel älteste NAS-Clips
+      prunen (64 MB Reserve; `SITE QUOTA` 1540 MiB / ~1356 MiB frei)
+- [x] Retention 30 T als Obergrenze implementiert; effektiver Speicherbedarf durch NAS-Platz
+      (~1,5 GB) begrenzt, nicht ~9 GB (Doku §2.9)
+- [x] ring-off-Files zurückspielen: `data/ring-state.json` + `config.json` (kein Re-Login),
+      `config/camera.js`, Go2RTC-Config, Webapp-Daten, `settings.json`
+- [x] camera.js-Patch vor jedem Start (Supervisor kopiert `/config/camera.js` nach
+      `/app/ring-mqtt/devices/camera.js`) + ChildWorker-Shim für armv7-`worker_threads`-SIGILL
+- [x] `ha_url`/`ha_token` in `settings.json`: `ha_url=http://127.0.0.1:8123`, Token gesetzt;
+      `/api/status` → `ring_configured:true`, `ha_configured:true`
+- [x] Autostart: `/data/techo5-linux/rc.local` (Firewall 8080/8123/8555, Chroot-Mounts,
+      Supervisor/Watchdog für ring-off + HA); nach Reboot getestet
+- [x] `diff -q /config/camera.js /app/ring-mqtt/devices/camera.js` → identisch (sha256 `9acd9122…`)
+- [x] MQTT-Motion-Test: `motion/state ON` → Recorder schreibt 60-s-Clip → NAS-Upload →
+      lokale Löschung → Webapp listet Clip, Range 206; nach Reboot wiederholt ✅
+- [x] URL-Basis `localhost`/`ring-mqtt` im Chroot-`/etc/hosts` (127.0.0.1) gesetzt
 
 ## Phase 6 — Home Assistant
 
-- [ ] HA-Dashboard: `.storage/`-Inhalt (`entity_registry`, `restore_state`, `lovelace.kamera`)
-      → HA-Config-Verzeichnis zurücksichern
-- [ ] `llt_token.txt` (LLT-Bearer-Token) an die neue Position bringen
-- [ ] ESPHome-Integration: Device Port 6053 (bei `--let-home-assistant-add`)
-- [ ] Live-Schalter Stereo: HA-Config-Karte oder Setup-Seite unter „Speaker and voice"
-      (2 Speaker, Mono default, kein Restart nötig)
-- [ ] HA-REST-Check: `curl -H "Authorization: Bearer $(cat .../llt_token.txt)"
-      http://localhost:8123/api/…` + Snapshot `/api/camera_proxy/camera.localhost`
+- [x] HA-Dashboard/Config: `.storage/` (inkl. `entity_registry`, `restore_state`,
+      `lovelace.kamera`, `lovelace.map`), `configuration.yaml`, `secrets.yaml`, DB gesichert
+      und in `/data/ha-config` auf den Show übernommen
+- [x] `llt_token.txt` + Webapp-`ha_token` intakt; HA-REST `/api/config` = `2026.7.2`, `RUNNING`
+- [x] HA nativ im arm64-Alpine-Chroot `/data/ha` (Image 2026.7.2 arm64, auf ~1,8 GB gekürzt;
+      Config-Bind-Mount `/data/ha-config → /data/ha/config`; `--skip-pip`)
+- [ ] ESPHome-Integration: Device Port 6053 (`echod`) — optional/nicht Teil des ring-off-Stacks
+- [ ] Live-Schalter Stereo (2 Speaker, Mono default, kein Restart) — optional, nicht umgesetzt
+- [x] HA-REST-Check: `curl -H "Authorization: Bearer …" http://192.168.178.33:8123/api/…`
+      → 32 States, 11 `vorderseite`-Entities, `camera.localhost`; Snapshot-Proxy
+      `/api/camera_proxy/camera.localhost` → HTTP 200 JPEG 1920×1080 (~90 KB)
 
 ## Phase 7 — Endverifikation (NOTIZEN.md §5, Schritte 9–12)
 
-- [ ] 9.  camera.js-Patch aktiv (diff = identisch)
-- [ ] 10. Motion-Event → Clip auf NAS (`data/videos/<device_id>/<timestamp>_motion.mp4`)
-- [ ] 11. HA: 11 vorderseite-Entities + `camera.localhost` + Snapshot-Proxy
-- [ ] 12. Autostart nach Reboot: alle Services/Container laufen ohne manuellen Eingriff
-- [ ] Kamera ohne Re-Login geblieben (`ring-state.json` intakt)
-- [ ] Live-Betrieb über mehrere Tage beobachten (Retention 30 T → ~9 GB)
+- [x] 9.  camera.js-Patch aktiv (`diff` = identisch, ChildWorker-Import aktiv)
+- [x] 10. Motion-Event → Clip auf NAS `/RingOff/649a63298e6e/<timestamp>_motion.mp4`
+      (lokales Staging danach gelöscht; 11 Clips in Webapp, Range-Playback 206)
+- [x] 11. HA: 11 `vorderseite`-Entities + `camera.localhost` + Snapshot-Proxy (JPEG 200)
+- [x] 12. Autostart nach Reboot: ring-mqtt, go2rtc, Mosquitto, Recorder, Webapp, NAS-Sync
+      und HA laufen ohne manuellen Eingriff; Webapp `:8080` / HA `:8123` extern erreichbar
+- [x] Kamera ohne Re-Login geblieben (`ring-state.json` intakt, online, Battery ~91 %)
+- [ ] Live-Betrieb über mehrere Tage beobachten (Retention 30 T / Platz-Pruning auf ~1,5 GB)
+- [x] `pytest` (184 Tests) grün nach NAS-Webapp-Patch
 
 ---
 

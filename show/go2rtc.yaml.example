@@ -1,0 +1,19 @@
+api:
+  listen: ':1984'
+
+webrtc:
+  listen: ':8555'
+
+# On the Show the external go2rtc additionally listens on 8556 (ring-mqtt's own
+# internal go2rtc already owns 8554, which the webapp/HA reach through the
+# ring-mqtt hostname / localhost).
+rtsp:
+  listen: ':8556'
+
+# Cameras are added here automatically as they are discovered via MQTT.
+# Replace the example device IDs below with the real ones on the Show.
+streams:
+  camera_example: rtsp://ring-mqtt:8554/DEVICE_ID_1_live
+  generic_example:
+    - ffmpeg:rtsp://ring-mqtt:8554/DEVICE_ID_1_live
+    - ffmpeg:generic_EXAMPLE#audio=opus#query=log_level=debug

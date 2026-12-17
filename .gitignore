@@ -45,3 +45,6 @@ NOTIZEN.md
 docs/node_modules/
 docs/.vitepress/dist/
 docs/.vitepress/cache/
+
+# Show/NAS credentials
+show/nas.env
