@@ -43,7 +43,6 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import paho.mqtt.client as mqtt
 from ring_doorbell import Auth, Requires2FAError
-from starlette.middleware.base import BaseHTTPMiddleware
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
@@ -890,7 +889,7 @@ _PROTECTED_PREFIXES = ("/api/", "/ws/", "/stream/", "/recordings/", "/proxy/")
 def request_is_authorized(cookies) -> bool:
     """Shared by the HTTP middleware and the WebSocket endpoints.
 
-    BaseHTTPMiddleware only ever sees `http` scopes — WebSocket handshakes go
+    The HTTP middleware only ever sees `http` scopes — WebSocket handshakes go
     straight past it — so the WebSocket routes have to check for themselves.
     """
     if not load_settings().get("app_password_hash"):
@@ -898,18 +897,32 @@ def request_is_authorized(cookies) -> bool:
     return session_is_valid(cookies.get("ring_session", ""))
 
 
-class AuthMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next):
-        path = request.url.path
-        if path in _UNPROTECTED_PATHS or request_is_authorized(request.cookies):
-            return await call_next(request)
+class AuthMiddleware:
+    """Pure ASGI middleware: unlike BaseHTTPMiddleware it does not wrap the
+    response in a task/queue, so client disconnects reach streaming responses
+    (and stop the camera ffmpeg process) immediately."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        if path in _UNPROTECTED_PATHS or request_is_authorized(Request(scope).cookies):
+            await self.app(scope, receive, send)
+            return
 
         # Block protected API / streaming paths
         if any(path.startswith(p) for p in _PROTECTED_PREFIXES):
-            return JSONResponse({"detail": "Not authenticated"}, status_code=401)
+            response = JSONResponse({"detail": "Not authenticated"}, status_code=401)
+            await response(scope, receive, send)
+            return
 
         # Static files pass through (React app renders the login screen)
-        return await call_next(request)
+        await self.app(scope, receive, send)
 
 # ── App lifespan ──────────────────────────────────────────────────────────────
 

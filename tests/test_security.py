@@ -16,7 +16,7 @@ def lock(app):
     asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
 
 
-# ── WebSockets bypass BaseHTTPMiddleware, so they check auth themselves ───────
+# ── WebSockets bypass the HTTP middleware, so they check auth themselves ──────
 
 @pytest.mark.parametrize("path", ["/ws/events", "/ws/video?src=front"])
 def test_websockets_are_refused_without_a_session(app, path):
