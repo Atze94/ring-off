@@ -252,7 +252,34 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
   Gerät „Echo-Schow-8“ danach mit `static_dhcp=1`, `.33` verifiziert.
 - **Offen:** Live-Betrieb über mehrere Tage beobachten.
 
-### 2.12 Sprachassistent (HA Assist) auf dem Show ✅ (17.12.2026)
+### 2.12 HA-Umstellung PC → Show + finale PC-Stilllegung ✅ (17.12.2026)
+
+- **PC-HA stillgelegt:** `podman stop homeassistant` + User-Unit
+  (`container-homeassistant.service`) disabled — die Show-HA übernimmt.
+- **Show-HA übernimmt:** via `rc.local`-Loop gestartet; `:8123` LISTEN. Config **unverändert**
+  gegenüber dem PC-Klon: `mqtt:` → `localhost:1883` und `go2rtc: url: http://localhost:1984`
+  treffen auf dem Show den lokalen Stack — keine Adressumstellung nötig.
+- **UUID-Kollision behoben:** Show-HA war initial ein 1:1-Klon der PC-HA (identische
+  `core.uuid`). Neue UUID `07a4544765154ffb823a0bb4d70186f5` geschrieben und live verifiziert
+  (`/data/ha-config/.storage/core.uuid`); Backup `core.uuid.bak_pcclone` im selben Verzeichnis.
+- **Ding-Pfad tot auf Stick Up Cam (befundet):** 180-s-Capture ohne `ding/`-Topics,
+  HA-Entity-Liste ohne Ding-Entity und Codecheck (`ding`-Block nur bei `isDoorbot`) →
+  toter Pfad. **Semantik:** `record_ding` ist auf dieser Kamera ein No-op; tatsächlich
+  triggert nur `record_motion` bei `motion/state ON`.
+- **`camera.turn_on` → `NotImplementedError` (harmlos):** `switch.vorderseite_live_stream`
+  ruft intern `camera.turn_on` auf; Generic-Camera-Integration wirft `NotImplementedError`
+  (`/data/ha-config/console.log`) — der Stream läuft trotzdem an.
+- **Snapshot-Test ✅:** `/api/camera_proxy/camera.localhost` → HTTP 200, 88 KB JPEG 1920×1080.
+- **Live-Stream-Test ✅:** `switch.vorderseite_live_stream` turn_on → `on` + ESTABLISHED zu
+  `:8554`; turn_off → `off`. Beweist HA → go2rtc → ring-mqtt → Kamera.
+- **Finaler Entity-Stand (Show-HA):** 420 States, **11** `vorderseite`-Entities +
+  `camera.localhost` (idle) + `camera.einfahrt_ring_off_camera` (idle, online). Altbestand
+  `button.vorderseite_take_snapshot` + `number.vorderseite_snapshot_interval` = `unknown`
+  (aus PC-Klon, inaktiv — bewusst nicht bereinigt).
+- **Finale PC-Stilllegung:** 5 `ring-*`-Container gestoppt (Exited); Ports 1883/1984 auf dem
+  PC lauschen nicht mehr. PC-Daten bleiben als Offline-Kopie liegen (siehe §6).
+
+### 2.13 Sprachassistent (HA Assist) auf dem Show ✅ (17.12.2026)
 
 - **Ursache „Assistent kann nicht antworten“:** TECHO5 weckt bei „Alexa“ lokal über
   `echod`/ESPHome und schickt den Ton an die HA-Assist-Pipeline. Diese hatte noch keine
@@ -326,7 +353,7 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
 | TECHO5-Repo | `/tmp/opencode/techo5/` (+ `docs/install-athena.md`) |
 | Unlock-Doku | `/tmp/opencode/unlocking.md` (athena-Sektion ab Z. 216) |
 | LLT-Token (PC) | `/var/home/bazzite/homeassistant/llt_token.txt` |
-| HA-Service | `/home/bazzite/.config/systemd/user/container-homeassistant.service` |
+| HA-Service (PC, stillgelegt) | `/home/bazzite/.config/systemd/user/container-homeassistant.service` (Unit disabled, Container Exited) |
 | Fire-OS-Restore | `backups/<serial>/partitions/p20-boot.img` + `p21-system.img` |
 | Partition-Backups | `backups/G091GG102314048E/partitions/` (+ `SHA256SUMS.txt`) |
 | App-Daten-Backups | `backups/G091GG102314048E/appdata/` (4 jxl-Tarballs) |
@@ -353,16 +380,20 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
 | 17.12.2026 | **Phase 5 ✅ Stack auf Show:** Alpine-armv7-Chroot `/data/alpine` (Node-`worker_threads`-SIGILL per ChildWorker-Shim umgangen), ring-mqtt 5.9.3 live, go2rtc/ffmpeg/Recorder/Webapp; NAS per FTP-Sync + Platz-Pruning (FRITZ `SIZE`/`REST` unzuverlässig, `SITE QUOTA` 1,5 GB); Webapp-NAS-Playback/Delete; `rc.local`-Autostart |
 | 17.12.2026 | **Phase 6 ✅ HA auf Show:** arm64-Alpine-Chroot `/data/ha` (HA 2026.7.2 arm64, auf ~1,8 GB gekürzt), Config aus PC-Container per Bind-Mount; 158 Komponenten, 32 States, 11 vorderseite-Entities + `camera.localhost` + Snapshot-Proxy |
 | 17.12.2026 | **Phase 7 ✅ Endverifikation:** Reboot-Autostart (ring-off + HA), Motion → Aufnahme → NAS-Upload → lokale Löschung → Webapp Range-Playback (206), Patch-Diff identisch, 184 pytest grün; Doku/Code ins Repo; DHCP-Reservation `.33` („Echo-Schow-8“, `static_dhcp=1`) gesetzt; offen: optionale ESPHome-/Stereo-Anbindung, Live-Beobachtung |
+| 17.12.2026 | **HA-Umstellung PC → Show + finale PC-Stilllegung ✅** (§2.12): PC-HA gestoppt (User-Unit disabled), 5 `ring-*`-Container Exited; Show-HA übernimmt (Config unverändert, `:8123` LISTEN); UUID-Kollision per neuer UUID behoben (Backup `core.uuid.bak_pcclone`); Ding-Pfad auf Stick Up Cam tot befundet (`record_ding` = No-op); `camera.turn_on` → `NotImplementedError` als harmlos eingeordnet; Snapshot-Test (200, JPEG 1920×1080) + Live-Stream-Test (ESTABLISHED `:8554`) bestanden; finaler Stand 420 States / 11 Entities (2 Altbestand-`unknown` bewusst stehengelassen) |
+| 17.12.2026 | **Sprachassistent auf dem Show ✅ (§2.13):** Wyoming-whisper-Server (whisper.cpp `ggml-base-q5_1`, HTTP `:8090`, Bridge `wyoming-whisper.py` → `tcp://:10300`), Pico TTS `de`; STT→Intent→TTS verifiziert („Wie spät ist es?“ → „Es ist 11:55“, Wetter-Antwort); Autostart via `show/start-voice.sh` in `rc.local` |
 
 ## 6. Offene Risiken / Fragen
 
-- **Unlock-Path:** `unlocked_kernel=true` + `rpmb_state=2` + TWRP vorhanden → vermutlich kein
-  saiyaku nötig; Installer-Flow auf bestehendem TWRP verifizieren (sonst saiyaku-Fallback).
-- **Fire-OS-Version:** vor Unlock-Test nicht updaten (stage2-Timeout-Loop 7.5.4.9);
-  nach TECHO5-Flash ohnehin irrelevant.
-- **Speaker-Tabelle:** Lineage-Boot-Image extrahierbar (#535) oder Fire-OS-Boot via `--stock-boot`.
-- **Panel:** JD9365 (`jd936x_id=0x31`) getestet — falls TECHO5 anderes Panel anspricht,
-  Speaker-/Panel-Tabelle ggf. erneut prüfen.
+_Stand 17.12.2026 — die vier Flash-Risiken sind erledigt und nur noch als Historie notiert:_
+
+- ~~**Unlock-Path:**~~ erledigt — kein saiyaku nötig, Installer-Flow auf bestehendem
+  TWRP `3.7.0_9-0` funktioniert (Phase 4 ✅).
+- ~~**Fire-OS-Version:**~~ obsolet — Unit bootet TECHO5/Alpine, Fire OS läuft nicht mehr.
+- ~~**Speaker-Tabelle:**~~ erledigt (Phase 3) — Tabelle B (Fire OS 7080) in den Boot-Slot
+  geschrieben, `speaker-config 1`.
+- ~~**Panel:**~~ erledigt — JD9365 (`jd936x_id=0x31`), TECHO5 hat Display + Speaker korrekt
+  angesprochen.
 - **NAS-Kapazität:** Die FRITZ!Box-Festplatte hat nur ~1,5 GB; die 30-Tage-Retention wird
   bei Bewegung durch das Platz-Pruning vorzeitig begrenzt (Reserve 64 MB). Bei Bedarf
   Retention senken oder größere Platte-/FTP-Ziel konfigurieren.
@@ -372,3 +403,7 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
   knapp, aber stabil. Bei Erweiterungen (ESPHome, viele Add-ons) RAM/Platz prüfen.
 - **Optionale Funktionen:** ESPHome-Device (`echod`, 6053) und Stereo-Schalter wurden bewusst
   nicht Teil der Migration; sie können später in HA eingerichtet werden.
+- **PC-Daten als Offline-Kopie:** PC-Stack ist stillgelegt, aber die Daten (HA-Config,
+  `ring-state.json`, `data/`) liegen unverändert auf dem PC. Reaktivierung nur als
+  Notfall-/Testbetrieb: Ports 1883/1984 sind auf dem Show belegt, d. h. gleiche IP/Ports
+  bräuchten den Show-Stack vorher gestoppt.

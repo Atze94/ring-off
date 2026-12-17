@@ -30,9 +30,9 @@ Referenzen: `NOTIZEN.md` (besonders §1–6 + Migrationsschritte 1–12), `doku.
       `adb devices` listet Gerät als `recovery`, `adb shell getprop ro.twrp.version` = `3.7.0_9-0`
 - [x] TWRP-Verifikation abgeschlossen (UI visuell per Framebuffer bestätigt, by-name vollständig)
 - [x] **Fallback** (nicht nötig): TWRP bootet direkt, Unit bootet Recovery, kein saiyaku nötig
-- [ ] **Fire-OS-Version vor Unlock nicht updaten!** (nur noch Hinweis, falls doch Fire OS gebootet
-      wird — aktuell TWRP aktiv, kein Update) — Unit hing auf `7.5.4.9`, `7.5.6.9` mit Profil
-      `PS75741.7080N` (Quelle: ftvdb.com/echo/firmware/com.amazon.athena.android.os/)
+- [x] **Fire-OS-Version vor Unlock nicht updaten!** → **obsolet:** TECHO5 geflasht (Phase 4),
+      Unit bootet Alpine, Fire OS läuft nicht mehr (Historie: Unit hing auf `7.5.4.9`,
+      `7.5.6.9` mit Profil `PS75741.7080N`; Quelle: ftvdb.com/echo/firmware/)
 
 ## Phase 2 — Backup (Pflicht vor dem Flash) ✅ (erledigt)
 
@@ -129,11 +129,25 @@ Referenzen: `NOTIZEN.md` (besonders §1–6 + Migrationsschritte 1–12), `doku.
       Wyoming-Bridge (`stt.whisper_cpp`), Pico TTS (`tts.pico_tts_de_de`), Pipeline `de`,
       Conversation `de`; STT→Intent→TTS getestet („Wie spät ist es?“ → „Es ist 11:55“),
       Wetter freigegeben („8,3 Grad und bewölkt“); Autostart via `start-voice.sh` in `rc.local`
+- [x] **HA-Umstellung PC → Show (17.12.2026):** PC-HA gestoppt (`podman stop homeassistant`,
+      User-Unit `container-homeassistant.service` disabled); Show-HA übernimmt via `rc.local`-Loop,
+      `:8123` LISTEN. Config **unverändert** gegenüber dem PC-Klon (`mqtt:` → `localhost:1883`,
+      `go2rtc:` → `localhost:1984` treffen auf dem Show den lokalen Stack); 5 `ring-*`-Container
+      auf dem PC Exited (Ports 1883/1984 frei)
+- [x] UUID-Kollision behoben: neue UUID `07a4544765154ffb823a0bb4d70186f5`
+      (`/data/ha-config/.storage/core.uuid`, Backup `core.uuid.bak_pcclone`), live verifiziert
+- [x] Snapshot-Test ✅: `/api/camera_proxy/camera.localhost` → HTTP 200, 88 KB JPEG 1920×1080
+- [x] Live-Stream-Test ✅: `switch.vorderseite_live_stream` on → ESTABLISHED zu `:8554`
+      (HA → go2rtc → ring-mqtt → Kamera); off → off
+- [x] Befunde dokumentiert (Doku §2.12): Ding-Pfad tot auf Stick Up Cam → `record_ding` = No-op,
+      nur `record_motion` triggert bei `motion/state ON`; `camera.turn_on` → `NotImplementedError`
+      (harmlos, Stream läuft); Altbestand `button.vorderseite_take_snapshot` +
+      `number.vorderseite_snapshot_interval` = `unknown` (PC-Klon, bewusst nicht bereinigt)
 - [ ] ESPHome-Integration: Device Port 6053 (`echod`) — optional/nicht Teil des ring-off-Stacks
 - [ ] Live-Schalter Stereo (2 Speaker, Mono default, kein Restart) — optional, nicht umgesetzt
 - [x] HA-REST-Check: `curl -H "Authorization: Bearer …" http://192.168.178.33:8123/api/…`
-      → 32 States, 11 `vorderseite`-Entities, `camera.localhost`; Snapshot-Proxy
-      `/api/camera_proxy/camera.localhost` → HTTP 200 JPEG 1920×1080 (~90 KB)
+      → 420 States, 11 `vorderseite`-Entities, `camera.localhost` (Stand 17.12.2026, Show-HA);
+      Snapshot-Proxy `/api/camera_proxy/camera.localhost` → HTTP 200 JPEG 1920×1080 (~90 KB)
 
 ## Phase 7 — Endverifikation (NOTIZEN.md §5, Schritte 9–12)
 
@@ -149,12 +163,16 @@ Referenzen: `NOTIZEN.md` (besonders §1–6 + Migrationsschritte 1–12), `doku.
 
 ---
 
-## Offene Fragen / Risiken
+## Offene Fragen / Risiken — Stand 17.12.2026
 
-- **Fire-OS-Version:** nicht updaten (stage2-Timeout-Loop bei 7.5.4.9) — erst nach Unlock-Test
-  bzw. gar nicht mehr anfassen, wenn TECHO5 ohnehin geflasht wird.
-- **Unlock-Path unklar:** Unit zeigt `unlocked_kernel=true` + `rpmb_state=2`, TWRP liegt in
-  `recovery` → vermutlich **kein saiyaku nötig**; Installer-Flow auf bestehendem TWRP prüfen.
-- **Speaker-Tabelle:** Lineage-Boot-Image vs. Fire-OS-Boot-Image — erst in Phase 3 klären.
-- **Panel:** JD9365 (`jd936x_id=0x31`) getestet — falls TECHO5 anderes Panel anspricht,
-  Speaker-/Panel-Tabelle ggf. erneut prüfen.
+_(Alle Punkte durch TECHO5-Flash + Show-HA erledigt — hier als Historie.)_
+
+- **Fire-OS-Version:** obsolet — Unit bootet TECHO5/Alpine, Fire OS läuft nicht mehr.
+- **Unlock-Path:** geklärt — kein saiyaku nötig, Installer-Flow auf bestehendem TWRP
+  `3.7.0_9-0` funktioniert (Phase 4 ✅).
+- **Speaker-Tabelle:** geklärt (Phase 3) — Tabelle B aus Lineage-Boot extrahiert,
+  speaker-config 1, in den Boot-Slot geschrieben.
+- **Panel:** JD9365 (`jd936x_id=0x31`) — TECHO5 hat Display + Speaker korrekt angesprochen.
+- **PC-Daten als Offline-Kopie:** PC-Stack stillgelegt, Daten (HA-Config, `ring-state.json`,
+  `data/`) liegen unverändert auf dem PC. Notfall-Reaktivierung bräuchte Ports 1883/1984
+  auf dem Show vorher frei (Doku §6).
