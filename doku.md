@@ -246,9 +246,11 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
   ~580 MB RAM belegt (1,9 GB verfügbar), `/data` 2,5 GB belegt / ~0,8 GB frei.
 - **Tests:** `pytest` (184 Tests) nach dem NAS-Webapp-Patch grün; angepasst wurde nur die
   HTTP-Status-Erwartung für Nicht-MP4-Dateien (404 statt 400).
-- **Offen:** DHCP-Reservation `.33` auf der FRITZ!Box (TR-064 `Hosts:1` bietet keine
-  Static-Lease-Aktion; Web-UI-Login PBKDF2/BlockTime — pragmatisch nachgezogen, FRITZ!Box
-  hält die Lease normalerweise stabil); Live-Betrieb über mehrere Tage beobachten.
+- **DHCP-Reservation:** gesetzt. TR-064 `Hosts:1` hat keine Static-Lease-Aktion; Login an
+  der FRITZ!Box-Weboberfläche per PBKDF2 (SHA-256, ohne Challenge-Präfix) und PUT auf
+  `/api/v0/generic/landevice/landevice/landevice8330` (`static_dhcp=1`, `ip=192.168.178.33`) →
+  Gerät „Echo-Schow-8“ danach mit `static_dhcp=1`, `.33` verifiziert.
+- **Offen:** Live-Betrieb über mehrere Tage beobachten.
 
 ## 3. Migration — Plan
 
@@ -322,7 +324,7 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
 | 17.12.2026 | **Phase 4 ✅ Flash:** TECHO5 v1.6.78 (`install-athena.py`, Backup 3615 MiB, system+boot geschrieben/verifiziert, Logo in lk, Settings inkl. HA-Key/SSH-Key/WLAN); Gerät bootet Alpine (`6.18.56-techo5-athena`), IP `.33`, SSH mit `~/.ssh/id_ed25519_techo5`, `slot a good`, `echod` oder 6053 |
 | 17.12.2026 | **Phase 5 ✅ Stack auf Show:** Alpine-armv7-Chroot `/data/alpine` (Node-`worker_threads`-SIGILL per ChildWorker-Shim umgangen), ring-mqtt 5.9.3 live, go2rtc/ffmpeg/Recorder/Webapp; NAS per FTP-Sync + Platz-Pruning (FRITZ `SIZE`/`REST` unzuverlässig, `SITE QUOTA` 1,5 GB); Webapp-NAS-Playback/Delete; `rc.local`-Autostart |
 | 17.12.2026 | **Phase 6 ✅ HA auf Show:** arm64-Alpine-Chroot `/data/ha` (HA 2026.7.2 arm64, auf ~1,8 GB gekürzt), Config aus PC-Container per Bind-Mount; 158 Komponenten, 32 States, 11 vorderseite-Entities + `camera.localhost` + Snapshot-Proxy |
-| 17.12.2026 | **Phase 7 ✅ Endverifikation:** Reboot-Autostart (ring-off + HA), Motion → Aufnahme → NAS-Upload → lokale Löschung → Webapp Range-Playback (206), Patch-Diff identisch, 184 pytest grün; Doku/Code ins Repo; offen: DHCP-Reservation, optionale ESPHome-/Stereo-Anbindung, Live-Beobachtung |
+| 17.12.2026 | **Phase 7 ✅ Endverifikation:** Reboot-Autostart (ring-off + HA), Motion → Aufnahme → NAS-Upload → lokale Löschung → Webapp Range-Playback (206), Patch-Diff identisch, 184 pytest grün; Doku/Code ins Repo; DHCP-Reservation `.33` („Echo-Schow-8“, `static_dhcp=1`) gesetzt; offen: optionale ESPHome-/Stereo-Anbindung, Live-Beobachtung |
 
 ## 6. Offene Risiken / Fragen
 
@@ -336,9 +338,8 @@ Recovery-Partition via adb gedumpt (`/tmp/opencode/rec.img`, 40 MB) und analysie
 - **NAS-Kapazität:** Die FRITZ!Box-Festplatte hat nur ~1,5 GB; die 30-Tage-Retention wird
   bei Bewegung durch das Platz-Pruning vorzeitig begrenzt (Reserve 64 MB). Bei Bedarf
   Retention senken oder größere Platte-/FTP-Ziel konfigurieren.
-- **DHCP-Reservation:** Show-MAC `08:91:15:01:de:d9` → `.33` noch nicht in der FRITZ!Box
-  festgenagelt (TR-064 `Hosts:1` unterstützt kein Static Lease; Web-UI-Login ist wegen
-  PBKDF2/BlockTime offen). Solange die Box die Lease normal hält, steigt die IP nicht um.
+- **DHCP-Reservation:** Show-MAC `08:91:15:01:de:d9` → `.33` ist in der FRITZ!Box gesetzt
+  (`static_dhcp=1`, Gerät „Echo-Schow-8“, `landevice8330`).
 - **HA-Ressourcen:** HA läuft mit ~0,3–0,4 GB RAM zusätzlich zu ring-off (~0,6 GB gesamt);
   knapp, aber stabil. Bei Erweiterungen (ESPHome, viele Add-ons) RAM/Platz prüfen.
 - **Optionale Funktionen:** ESPHome-Device (`echod`, 6053) und Stereo-Schalter wurden bewusst

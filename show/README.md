@@ -76,8 +76,8 @@ Dateien ohne `scp` (Dropbear): `tar -C dir -cf - . | ssh root@… 'tar -C /ziel 
 
 ## Offen / Grenzen
 
-- DHCP-Reservation für die Show (`08:91:15:01:de:d9` → `.33`) ist in der FRITZ!Box noch
-  nicht gesetzt; ohne sie kann die IP nach Lease-Wechsel abweichen.
+- DHCP-Reservation für die Show (`08:91:15:01:de:d9` → `.33`) ist in der FRITZ!Box gesetzt
+  (Gerät „Echo-Schow-8“, `static_dhcp=1`).
 - ESPHome-Anbindung des TECHO5 (`echod`, Port 6053) und der Stereo-Schalter sind nicht
   Teil des ring-off-Stacks und bleiben optional.
 - NAS-Speicher ist ~1,5 GB; die 30-Tage-Retention wird bei Bewegung daher vorzeitig durch

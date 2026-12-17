@@ -94,8 +94,8 @@ Referenzen: `NOTIZEN.md` (besonders §1–6 + Migrationsschritte 1–12), `doku.
 - [x] Router-Festplatte nutzbar: FRITZ!Box-FTP (`fritz0086`, `/RingOff`) verifiziert;
       NFS/SMB-Mount auf dem Show nicht möglich (TECHO5-Kernel ohne CIFS/FUSE, FRITZ ohne NFS)
       → **Userspace-FTP-Sync** statt Mount
-- [ ] DHCP-Reservation für die Show (`.33`, MAC `08:91:15:01:de:d9`) in der FRITZ!Box setzen
-      (TR-064 `Hosts:1` ohne Static-Lease; Web-UI-Login PBKDF2/BlockTime — offen)
+- [x] DHCP-Reservation für die Show (`.33`, MAC `08:91:15:01:de:d9`) in der FRITZ!Box gesetzt
+      (Web-API `/api/v0/generic/landevice/landevice/landevice8330`: `static_dhcp=1`, `ip=192.168.178.33`; verifiziert)
 - [x] Alpine-**armv7**-Chroot `/data/alpine` (3.24.4) statt Container/Mount; Node 24,
       Python 3.14, ffmpeg 8.1, Mosquitto 2.1, go2rtc 1.11, ring-mqtt 5.9.3, Webapp, Recorder
 - [x] Recorder-Ablauf: lokal nach `/videos` aufnehmen → `nas_sync.py` lädt per FTP nach
